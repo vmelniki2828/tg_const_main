@@ -1,7 +1,8 @@
 import { defineConfig } from 'vite';
 
 export default defineConfig(async ({ mode }) => {
-  if (mode !== 'workspace') return {};
+  const optimizeDeps = { exclude: ['libavoid-js'] };
+  if (mode !== 'workspace') return { optimizeDeps };
   const { localMongoWorkspace } = await import('./server/workspace-api.js');
   const workspace = localMongoWorkspace({
     database: process.env.BRANDBOT_CLONE_DB,
@@ -12,6 +13,7 @@ export default defineConfig(async ({ mode }) => {
     server.httpServer?.once('close', () => void workspace.close());
   }
   return {
+    optimizeDeps,
     define: { 'import.meta.env.VITE_BRANDBOT_WORKSPACE': JSON.stringify('1') },
     server: { host: '127.0.0.1', port: 4178, strictPort: true },
     preview: { host: '127.0.0.1', port: 4178, strictPort: true },

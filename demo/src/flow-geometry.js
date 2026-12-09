@@ -51,16 +51,21 @@ export function flowNodeHeight(block) {
   return 2 + bodyHeight(block) + (count ? 2 * nodeLinkInset + nodeLink * count : 0);
 }
 
-export function flowEdgePath(from, to, index) {
+export function flowOutputY(block, index) {
+  return 1 + bodyHeight(block) + nodeLinkInset + nodeLink * (index + .5);
+}
+
+export function flowEdgePoints(from, to, index, inputY = 1 + nodeHeader / 2) {
   const x1 = from.x + nodeWidth, x2 = to.x;
-  const y1 = from.y + 1 + bodyHeight(from) + nodeLinkInset + nodeLink * (index + .5);
-  const y2 = to.y + 1 + nodeHeader / 2;
+  const y1 = from.y + flowOutputY(from, index), y2 = to.y + inputY;
+  const start = { x: x1, y: y1 }, end = { x: x2, y: y2 };
   if (x2 - x1 >= 28) {
     const spacing = (index + 1) / (flowLinks(from).length + 1);
     const middle = x1 + (x2 - x1) * (.22 + .56 * spacing);
-    return `M ${x1} ${y1} H ${middle} V ${y2} H ${x2}`;
+    return [start, { x: middle, y: y1 }, { x: middle, y: y2 }, end];
   }
   const outer = 12 + (index % 4) * 3;
-  const above = Math.min(from.y, to.y) - outer;
-  return `M ${x1} ${y1} H ${x1 + outer} V ${above} H ${x2 - outer} V ${y2} H ${x2}`;
+  const above = Math.max(4, Math.min(from.y, to.y) - outer);
+  return [start, { x: x1 + outer, y: y1 }, { x: x1 + outer, y: above },
+    { x: x2 - outer, y: above }, { x: x2 - outer, y: y2 }, end];
 }

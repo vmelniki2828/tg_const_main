@@ -403,7 +403,7 @@ button.table-bot:hover strong { color: var(--primary-dark); text-decoration: und
 .node-links svg { flex: none; }
 .node-links span > span, .node-links button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .flow-port { position: absolute; top: 50%; width: 6px; height: 6px; transform: translateY(-50%); border-radius: 50%; background: #6281c2; }
-.flow-port-in { left: 1px; }
+.flow-port-in { left: 1px; z-index: 1; pointer-events: none; }
 .flow-port-out { right: -6px; }
 .flow-node.selected .flow-port { background: var(--primary); }
 .inspector { min-width: 0; background: white; border-left: 1px solid var(--border); min-height: 0; overflow: auto; overscroll-behavior: contain; }

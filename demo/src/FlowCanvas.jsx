@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownRight, CirclePlay, Grip, Hand, Link2, LocateFixed, Maximize, MessageSquare, Minus, PanelRight, Plus, Shapes, Trophy, Undo2, Waypoints } from 'lucide-react';
 import { blockTypes } from './data';
-import { canvasGesture, clampZoom, flowBounds, flowEdgePath, flowNodeHeight, moveNode,
+import { canvasGesture, clampZoom, flowBounds, flowNodeHeight, moveNode,
   nodeHeader, nodeLink, nodeLinkInset, nodePreview, nodeSummary, nodeWidth, zoomAround } from './flow-geometry';
 import { connectedGroups, flowLinks } from './flow-links';
+import { flowConnections, flowPaths, loadFlowRouter, routeFlowLinks } from './flow-routing';
 import { blockAttachments } from './flow-content';
 import FlowBlockList from './FlowBlockList';
 import { AttachmentPreview } from './Media';
@@ -24,6 +25,8 @@ function Node({ block, point, selected, positions, incoming, select, jump, move,
   const links = flowLinks(block);
   return <article className={'flow-node node-' + block.type + (selected ? ' selected' : '')} data-node-id={block.id}
     style={{ left: point.x, top: point.y }}>
+    {incoming?.map(({ inputY }) => <i key={inputY} className="flow-port flow-port-in"
+      style={{ top: inputY - 1 }} aria-hidden="true" />)}
     <button type="button" className="node-top drag-handle" data-node-drag
       aria-label={'Перемістити блок «' + block.title + '» стрілками'} onClick={select}
       onKeyDown={event => {
@@ -34,7 +37,6 @@ function Node({ block, point, selected, positions, incoming, select, jump, move,
         move(block.id, moveNode(block, ...offset));
         announce('Переміщено блок «' + block.title + '»');
       }}>
-      {incoming && <i className="flow-port flow-port-in" aria-hidden="true" />}
       <Icon size={16} /><span>{blockTypes[block.type]}</span><Grip size={16} />
     </button>
     <button type="button" className="node-body" aria-pressed={selected} onClick={edit}>
@@ -60,22 +62,17 @@ function Node({ block, point, selected, positions, incoming, select, jump, move,
   </article>;
 }
 
-function Connections({ blocks, positions, selected, activeLink }) {
+function Connections({ links, paths, selected, activeLink }) {
   const marker = useId();
   return <svg className="edges" aria-hidden="true">
-    <defs><marker id={marker} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L7,4 L0,8" fill="none" stroke="context-stroke" /></marker></defs>
-    {blocks.flatMap(block => {
-      const from = positions.get(block.id);
-      return flowLinks(block).flatMap((button, index) => {
-        const to = positions.get(button.target);
-        if (!to) return [];
-        const current = activeLink?.from === block.id && activeLink.button === button.id;
-        const highlighted = activeLink ? current : selected === block.id || selected === button.target;
-        return <path key={JSON.stringify([block.id, button.id])} d={flowEdgePath(from, to, index)}
-          data-edge-from={block.id} data-edge-button={button.id}
-          stroke={highlighted ? '#3159e8' : '#8ca3d1'} strokeWidth={current ? 3 : highlighted ? 2 : 1.35}
-          opacity={activeLink && !current ? .52 : 1} fill="none" markerEnd={`url(#${marker})`} />;
-      });
+    <defs><marker id={marker} markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L7,4 L0,8" fill="none" stroke="context-stroke" /></marker></defs>
+    {links.map(({ from, to, button }, index) => {
+      const current = activeLink?.from === from.id && activeLink.button === button.id;
+      const highlighted = activeLink ? current : selected === from.id || selected === to.id;
+      return <path key={JSON.stringify([from.id, button.id])} d={paths[index]}
+        data-edge-from={from.id} data-edge-to={to.id} data-edge-button={button.id}
+        stroke={highlighted ? '#3159e8' : '#8ca3d1'} strokeWidth={current ? 2.2 : highlighted ? 1.7 : 1.3}
+        opacity={activeLink && !current ? .52 : 1} fill="none" markerEnd={`url(#${marker})`} />;
     })}
   </svg>;
 }
@@ -91,6 +88,7 @@ export default function FlowCanvas({
   const [moving, setMoving] = useState(null);
   const [activeLink, setActiveLink] = useState(null);
   const [announcement, announce] = useState('');
+  const [routing, setRouting] = useState(null);
   const viewport = useRef(null);
   const controls = useRef(null);
   const inspector = useRef(null);
@@ -101,14 +99,40 @@ export default function FlowCanvas({
   const scaleRef = useRef(1);
   const zoom = camera.zoom;
   const groups = useMemo(() => connectedGroups(blocks), [blocks]);
-  const byId = new Map(blocks.map(block => [block.id, block]));
-  const branch = groups.find(group => group.includes(selected)) || [];
-  const visible = mode === 'branch' ? branch.map(id => byId.get(id)) : blocks;
-  const positions = new Map(visible.map(block => [block.id, moving?.id === block.id ? { ...block, ...moving } : block]));
-  const incoming = new Set(visible.flatMap(block => flowLinks(block).map(link => link.target)));
-  const bounds = flowBounds(positions.values());
+  const byId = useMemo(() => new Map(blocks.map(block => [block.id, block])), [blocks]);
+  const branch = groups.find(group => group.includes(selected));
+  const visible = useMemo(() => {
+    if (mode !== 'branch') return blocks;
+    const ids = new Set(branch);
+    return blocks.filter(block => ids.has(block.id));
+  }, [mode, branch, blocks]);
+  const positions = useMemo(() => new Map(visible.map(block => [block.id, moving?.id === block.id ? { ...block, ...moving } : block])),
+    [visible, moving]);
+  const { links, incoming } = useMemo(() => flowConnections(positions), [positions]);
+  const routes = useMemo(() => routeFlowLinks(routing, positions, links), [routing, positions, links]);
+  const paths = useMemo(() => flowPaths(routes), [routes]);
+  const bounds = useMemo(() => {
+    const area = flowBounds(positions.values());
+    for (const route of routes) {
+      for (const point of route) {
+        area.left = Math.min(area.left, point.x);
+        area.top = Math.min(area.top, point.y);
+        area.right = Math.max(area.right, point.x);
+        area.bottom = Math.max(area.bottom, point.y);
+      }
+    }
+    return area;
+  }, [positions, routes]);
   const width = Math.max(920, bounds.right + 48);
   const height = Math.max(550, bounds.bottom + 32);
+
+  useEffect(() => {
+    let active = true;
+    loadFlowRouter().then(library => {
+      if (active) setRouting(library);
+    }).catch(error => console.warn('Unable to initialize flow routing', error));
+    return () => { active = false; };
+  }, []);
 
   const applyCamera = useCallback(next => {
     pendingCamera.current = next;
@@ -280,8 +304,8 @@ export default function FlowCanvas({
             onClickCapture={event => { if (event.detail && (hand || event.ctrlKey)) event.stopPropagation(); }}>
             <div className="canvas-spacer" style={{ width: width * zoom, height: height * zoom }}>
               <div className="canvas" style={{ ...nodeDimensions, width, height, transform: 'scale(' + zoom + ')' }}>
-                <Connections blocks={visible} positions={positions} selected={selected} activeLink={activeLink} />
-                {visible.map(block => <Node key={block.id} block={block} point={positions.get(block.id)} selected={selected === block.id} incoming={incoming.has(block.id)}
+                <Connections links={links} paths={paths} selected={selected} activeLink={activeLink} />
+                {visible.map(block => <Node key={block.id} block={block} point={positions.get(block.id)} selected={selected === block.id} incoming={incoming.get(block.id)}
                   positions={positions} select={() => select(block.id)} edit={() => edit(block.id)} jump={jump} move={move} announce={announce} highlight={setActiveLink} />)}
               </div>
             </div>

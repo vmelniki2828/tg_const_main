@@ -4,8 +4,9 @@ import { archiveAsset } from '../server/projection/values.js';
 import { restoreFlowThumbnails } from '../server/restore-flow-thumbnails.js';
 import { decodeAttachmentName } from '../src/attachment-name.js';
 import { arrangeBlocks, suggestCompactLayout } from '../src/arrange-flow.js';
-import { canvasGesture, flowBounds, flowEdgePath, flowNodeHeight, moveNode, nodeWidth, zoomAround } from '../src/flow-geometry.js';
+import { canvasGesture, flowBounds, flowEdgePoints, flowNodeHeight, moveNode, nodeWidth, zoomAround } from '../src/flow-geometry.js';
 import { connectedGroups } from '../src/flow-links.js';
+import { flowConnections, flowPaths, loadFlowRouter, routeFlowLinks } from '../src/flow-routing.js';
 
 test('canvas navigation takes priority over block dragging for Ctrl, right click and the hand tool', () => {
   const handle = { button: 0, onNode: true, onHandle: true, pointerType: 'mouse' };
@@ -86,16 +87,51 @@ test('wide branches wrap and scattered scenarios open with an unsaved compact la
   assert.equal(blocks[0].x, 60);
 });
 
-test('each connection starts on its own row and stays anchored when moving the destination', () => {
-  const from = { x: 30, y: 30, assets: [{ name: 'preview' }], buttons: [{ id: 'a' }, { id: 'b' }] };
-  const to = { x: 390, y: 55 };
-  const first = flowEdgePath(from, to, 0);
-  const second = flowEdgePath(from, to, 1);
-  assert.match(first, /^M 254 175\.5 H /);
-  assert.match(second, /^M 254 196\.5 H /);
-  assert.notEqual(first.split(' H ')[1], second.split(' H ')[1]);
-  assert.match(flowEdgePath(from, { x: 400, y: 120 }, 0), /^M 254 175\.5 .* V 136 H 400$/);
-  assert.match(flowEdgePath(from, { x: 16, y: 30 }, 1), /^M 254 196\.5 .* V 46 H 16$/);
+test('connections keep their ports and route separately around intervening cards', async () => {
+  const from = { id: 'source', x: 30, y: 30, assets: [{ name: 'preview' }], buttons: [
+    { id: 'a', target: 'target' }, { id: 'b', target: 'target' },
+  ] };
+  const to = { id: 'target', x: 590, y: 55 };
+  const obstacle = { id: 'obstacle', x: 315, y: 125, buttons: Array.from({ length: 4 }, () => ({})) };
+  const positions = new Map([from, obstacle, to].map(block => [block.id, block]));
+  const Avoid = await loadFlowRouter();
+
+  function checkRoutes(target) {
+    positions.set(to.id, target);
+    const { links } = flowConnections(positions);
+    const [first, second] = routeFlowLinks(Avoid, positions, links);
+    assert.deepEqual(first[0], { x: 254, y: 175.5 });
+    assert.deepEqual(second[0], { x: 254, y: 196.5 });
+    assert.deepEqual(first.at(-1), { x: target.x, y: target.y + 12 });
+    assert.deepEqual(second.at(-1), { x: target.x, y: target.y + 20 });
+    const segments = points => points.slice(1).map((end, i) => [points[i], end]);
+    for (const [start, end] of [...segments(first), ...segments(second)]) {
+      if (start.y !== end.y) continue;
+      const crossesObstacle = start.y > obstacle.y && start.y < obstacle.y + flowNodeHeight(obstacle)
+        && Math.min(start.x, end.x) < obstacle.x + nodeWidth && Math.max(start.x, end.x) > obstacle.x;
+      assert.equal(crossesObstacle, false);
+    }
+    for (const [a, b] of segments(first)) {
+      for (const [c, d] of segments(second)) {
+        const axis = a.x === b.x ? 'x' : 'y';
+        if (a[axis] !== c[axis] || c[axis] !== d[axis]) continue;
+        const along = axis === 'x' ? 'y' : 'x';
+        assert.ok(Math.min(Math.max(a[along], b[along]), Math.max(c[along], d[along]))
+          <= Math.max(Math.min(a[along], b[along]), Math.min(c[along], d[along])));
+      }
+    }
+  }
+
+  checkRoutes(to);
+  checkRoutes({ ...to, x: 605, y: 75 });
+  const back = flowEdgePoints(from, { x: 16, y: 30 }, 1);
+  assert.deepEqual(back[0], { x: 254, y: 196.5 });
+  assert.deepEqual(back.at(-1), { x: 16, y: 46 });
+});
+
+test('a crossing leaves a gap in only one connection', () => {
+  const routes = [[{ x: 10, y: 25 }, { x: 70, y: 25 }], [{ x: 40, y: 10 }, { x: 40, y: 40 }]];
+  assert.deepEqual(flowPaths(routes), ['M 10 25 H 37 M 43 25 H 70', 'M 40 10 V 40']);
 });
 
 test('older drafts inherit thumbnail URLs for archived attachments without replacing local files', () => {
