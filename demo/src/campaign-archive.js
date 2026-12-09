@@ -17,21 +17,24 @@ export function canArchiveBlock(block) {
   return Boolean(block && block.type !== 'start');
 }
 
-export function setBlockArchived(bot, id, archived, now) {
-  const entry = archivedCampaign(bot, id);
-  if (Boolean(entry) === archived) return bot;
-
-  const draft = bot.blocks.find(block => block.id === id);
+export function setBlocksArchived(bot, ids, archived, now) {
+  const selected = [...new Set(ids)];
   if (archived) {
-    const block = draft ?? bot.published.find(block => block.id === id);
-    if (!canArchiveBlock(block)) return bot;
-    const snapshot = { when: new Date(now).toISOString(), block: structuredClone(block) };
-    return { ...bot, archivedCampaigns: { ...bot.archivedCampaigns, [id]: snapshot } };
+    const records = new Map([...(bot.published ?? []), ...bot.blocks].map(block => [block.id, block]));
+    const when = new Date(now).toISOString();
+    const added = selected.filter(id => !archivedCampaign(bot, id) && canArchiveBlock(records.get(id)));
+    if (!added.length) return bot;
+    const snapshots = Object.fromEntries(added.map(id => [id, { when, block: structuredClone(records.get(id)) }]));
+    return { ...bot, archivedCampaigns: { ...bot.archivedCampaigns, ...snapshots } };
   }
 
+  const restored = selected.filter(id => archivedCampaign(bot, id));
+  if (!restored.length) return bot;
+  const draftIds = new Set(bot.blocks.map(block => block.id));
   const archive = { ...bot.archivedCampaigns };
-  delete archive[id];
-  return { ...bot, archivedCampaigns: archive, blocks: draft ? bot.blocks : [...bot.blocks, entry.block] };
+  const recovered = restored.filter(id => !draftIds.has(id)).map(id => archive[id].block);
+  for (const id of restored) delete archive[id];
+  return { ...bot, archivedCampaigns: archive, blocks: recovered.length ? [...bot.blocks, ...recovered] : bot.blocks };
 }
 
 export function activeScenario(blocks, archive) {

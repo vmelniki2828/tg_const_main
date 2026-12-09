@@ -59,7 +59,7 @@ export function Quizzes({ data, bot, bots, setBot, change, setBlockArchive, noti
     notify('Чернетку квізу створено');
   }
   function changeArchive() {
-    if (!setBlockArchive(bot.id, block, !archive)) return;
+    if (!setBlockArchive(bot.id, [block], !archive)) return;
     setView(archive ? 'current' : 'archive');
     setSelected(block.id);
     setBlockQuery('');

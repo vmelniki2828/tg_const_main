@@ -14,8 +14,8 @@ import Giveaways from './Giveaways';
 import Vouchers from './Vouchers';
 import { BotForm, Bots, initials, Login, Settings as WorkspaceSettings, Team } from './Management';
 import { BotMark, Brand, Button, Confirm, Empty, IconButton, Modal } from './ui';
-import { advanceJobs, chatRewards, logChat, migrateDemo, publishScenario, recordAttempt } from './domain';
-import { activeScenario, setBlockArchived } from './campaign-archive.js';
+import { advanceJobs, chatRewards, logChat, migrateDemo, publishScenario, recordAttempt, removeDraftBlocks } from './domain';
+import { activeScenario, setBlocksArchived } from './campaign-archive.js';
 import { clearAssets, readProfile, saveProfile } from './local-store';
 import { copiedWorkspace } from './workspace-mode';
 import { createBrowserWorkspace, createRemoteWorkspace } from './workspace-store';
@@ -166,20 +166,31 @@ function App({ store, snapshot }) {
     if (item && changed) setUnread(true);
     return changed;
   }
-  function updateBot(id, patch, event) {
-    change(state => ({ ...state, bots: state.bots.map(item => item.id === id ? { ...item, ...patch, updated: day(0) } : item) }), event);
-  }
-  function setBlockArchive(id, block, archived) {
-    const now = Date.now();
-    const message = archived ? 'Перенесено в архів' : 'Повернено з архіву';
-    const changed = change(state => {
+  function changeBot(id, updater, event) {
+    return change(state => {
       const current = state.bots.find(item => item.id === id);
       if (!current) return state;
-      const next = setBlockArchived(current, block.id, archived, now);
+      const next = updater(current);
       return next === current ? state : { ...state, bots: state.bots.map(item => item === current ? next : item) };
-    }, t(message) + ' · ' + block.title);
+    }, event);
+  }
+  function updateBot(id, patch, event) {
+    return changeBot(id, current => ({ ...current, ...patch, updated: day(0) }), event);
+  }
+  function setBlockArchive(id, blocks, archived) {
+    const now = Date.now();
+    const message = blocks.length > 1 ? t('Перенесено в архів блоків: {count}', { count: blocks.length })
+      : t(archived ? 'Перенесено в архів' : 'Повернено з архіву');
+    const event = blocks.length === 1 ? message + ' · ' + blocks[0].title : message;
+    const changed = changeBot(id, current => setBlocksArchived(current, blocks.map(block => block.id), archived, now), event);
     if (changed) notify(message);
     return changed;
+  }
+  function deleteDraftBlocks(id, blocks, options) {
+    return changeBot(id, current => {
+      const next = removeDraftBlocks(current, blocks.map(block => block.id), options);
+      return next === current ? current : { ...next, updated: day(0) };
+    });
   }
   function switchProfile(id) {
     setActorId(id);
@@ -297,7 +308,7 @@ function App({ store, snapshot }) {
         {page === 'overview' && <Dashboard data={data} period={period} setPeriod={setPeriod} newBot={() => setFormBot(null)} openBot={openBot} onActions={setActionBot} notify={notify} />}
         {page === 'bots' && <Bots data={data} newBot={() => setFormBot(null)} openBot={openBot} onActions={setActionBot} />}
         {page === 'builder' && <Builder key={JSON.stringify([bot?.id, focusBlock])} focusBlock={focusBlock} bot={bot} bots={data.bots} setBot={selectBot} update={updateBot} publish={savePublication} notify={notify} record={record} log={log} rewards={rewards}
-          setBlockArchive={setBlockArchive}
+          setBlockArchive={setBlockArchive} deleteDraftBlocks={deleteDraftBlocks}
           navigation={<IconButton icon={Menu} label={t("Відкрити навігацію")} aria-controls="primary-sidebar" aria-expanded={menu}
             ref={navToggle} onClick={() => setMenu(true)} />} />}
         {page === 'quizzes' && <Quizzes key={bot?.id} data={data} bot={bot} bots={data.bots} setBot={selectBot} change={change}

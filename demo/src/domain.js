@@ -2,7 +2,7 @@ import { sources } from './data.js';
 import { loyaltyPeriods, periodName } from './loyalty-periods.js';
 import { messageError, t } from './i18n.js';
 import { buttonIsConfigured } from './telegram-keyboard.js';
-import { activeScenario } from './campaign-archive.js';
+import { activeScenario, archivedCampaign, canArchiveBlock } from './campaign-archive.js';
 export { webUrl } from './web-url.js';
 
 export const AUTO_CHECK_INTERVAL = 60000;
@@ -173,6 +173,20 @@ export function recordAttempt(state, { botId, actor, block, success, score, answ
     ...state, attempts: [attempt, ...state.attempts],
     codes: available ? state.codes.map(item => item.id === available.id ? { ...item, usedBy: personId, when, issuedLocally: true } : item) : state.codes,
   } };
+}
+
+export function removeDraftBlocks(bot, ids, { keepButtons = false } = {}) {
+  const selected = new Set(ids);
+  const removed = new Set(bot.blocks.filter(block => selected.has(block.id) && canArchiveBlock(block) &&
+    !archivedCampaign(bot, block.id)).map(block => block.id));
+  if (!removed.size) return bot;
+  const blocks = bot.blocks.filter(block => !removed.has(block.id)).map(block => {
+    const buttons = keepButtons
+      ? block.buttons.map(button => removed.has(button.target) ? { ...button, target: '' } : button)
+      : block.buttons.filter(button => !removed.has(button.target));
+    return { ...block, buttons, successTarget: removed.has(block.successTarget) ? '' : block.successTarget };
+  });
+  return { ...bot, blocks };
 }
 
 export function publishScenario(bot, now, activate = false) {

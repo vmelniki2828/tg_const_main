@@ -1,7 +1,7 @@
 import { t } from './i18n.js';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Archive, ArrowRight, Copy, History, Keyboard, Play, Rocket, RotateCcw, Send, Trash2, X } from 'lucide-react';
-import { blockTypes, date, newBlock, sources, uid } from './data';
+import { Archive, ArrowRight, Copy, History, Keyboard, ListChecks, Play, Rocket, RotateCcw, Send, Trash2, X } from 'lucide-react';
+import { blockTypes, date, newBlock, number, sources, uid } from './data';
 import { loyaltyTarget, startTarget } from './domain';
 import { Attachment, MediaField } from './Media';
 import { BotSelect, Button, Confirm, Empty, Field, IconButton, Modal, PageHeader, Status } from './ui';
@@ -242,7 +242,9 @@ export function TestChat({ bot, close, record, log, rewards, start = '', label =
   </Modal>;
 }
 
-export default function Builder({ bot, bots, setBot, update, publish, setBlockArchive, notify, record, log, rewards, navigation, focusBlock }) {
+export default function Builder({
+  bot, bots, setBot, update, publish, setBlockArchive, deleteDraftBlocks, notify, record, log, rewards, navigation, focusBlock,
+}) {
   const draft = bot?.blocks;
   const published = bot?.published;
   const archive = bot?.archivedCampaigns;
@@ -257,7 +259,9 @@ export default function Builder({ bot, bots, setBot, update, publish, setBlockAr
   const [startBlock, setStartBlock] = useState(initialBlock?.id ?? '');
   const [versions, setVersions] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
-  const [deleteBlock, setDeleteBlock] = useState(false);
+  const [bulkIds, setBulkIds] = useState(null);
+  const [deleteRequest, setDeleteRequest] = useState(null);
+  const selectionToggle = useRef(null);
   const [add, setAdd] = useState(null);
   const [layoutPreview, setLayoutPreview] = useState(() => suggestCompactLayout(blocks));
   const [previousLayout, setPreviousLayout] = useState(null);
@@ -265,20 +269,64 @@ export default function Builder({ bot, bots, setBot, update, publish, setBlockAr
   if (!bot) return <><PageHeader title={t("Конструктор")} /><Empty title={t("Створіть бота, щоб додати сценарій")} /></>;
   const selectedNode = blocks.find(block => block.id === selected) || blocks.find(block => block.type === 'start') || blocks[0];
   const selectedBlock = draft.find(block => block.id === selectedNode?.id);
+  const chosen = bulkIds ? blocks.filter(block => bulkIds.has(block.id) && canArchiveBlock(block)) : [];
 
   function archiveSelected(closeInspector) {
-    if (!setBlockArchive(bot.id, selectedBlock, true)) return;
+    if (!setBlockArchive(bot.id, [selectedBlock], true)) return;
     if (startBlock === selectedBlock.id) setStartBlock('');
     setSelected(null);
     closeInspector();
   }
 
   function restoreArchived(block) {
-    if (!setBlockArchive(bot.id, block, false)) return false;
+    if (!setBlockArchive(bot.id, [block], false)) return false;
     setSelected(block.id);
     setInspectorOpen(true);
     return true;
   }
+
+  function toggleSelection(ids, checked) {
+    setBulkIds(current => {
+      if (!current) return current;
+      const next = new Set(current);
+      for (const id of ids) {
+        if (checked) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+  }
+
+  function leaveSelection(removed) {
+    if (removed.some(block => block.id === startBlock)) setStartBlock('');
+    if (removed.some(block => block.id === selectedBlock?.id)) {
+      setSelected(null);
+      setInspectorOpen(false);
+    }
+    setBulkIds(null);
+    requestAnimationFrame(() => selectionToggle.current?.focus());
+  }
+
+  function archiveChosen() {
+    if (chosen.length && setBlockArchive(bot.id, chosen, true)) leaveSelection(chosen);
+  }
+
+  function confirmDeletion() {
+    const { blocks: removed, bulk } = deleteRequest;
+    if (!deleteDraftBlocks(bot.id, removed, { keepButtons: !bulk })) return;
+    if (bulk) {
+      leaveSelection(removed);
+      notify(t('Прибрано з чернетки блоків: {count}', { count: number(removed.length) }));
+    } else setSelected(null);
+  }
+
+  const selection = bulkIds && {
+    ids: new Set(chosen.map(block => block.id)),
+    toggle: toggleSelection,
+    clear: () => setBulkIds(new Set()),
+    archive: archiveChosen,
+    remove: () => { if (chosen.length) setDeleteRequest({ blocks: chosen, bulk: true }); },
+  };
 
   function edit(id, patch) { update(bot.id, { blocks: draft.map(block => block.id === id ? { ...block, ...patch } : block) }); }
   const withLayout = (nodes, layout) => nodes.map(block => layout.has(block.id) ? { ...block, ...layout.get(block.id) } : block);
@@ -322,7 +370,7 @@ export default function Builder({ bot, bots, setBot, update, publish, setBlockAr
     <FlowCanvas blocks={layoutPreview ? withLayout(blocks, layoutPreview) : blocks}
       selected={selectedBlock?.id} select={setSelected} move={moveBlock} add={setAdd}
       layoutPreview={Boolean(layoutPreview)} canRestoreLayout={Boolean(previousLayout)}
-      layoutVersion={layoutVersion} changeLayout={changeLayout}
+      layoutVersion={layoutVersion} changeLayout={changeLayout} selection={selection}
       identity={<>
         {navigation}
         <h1 className="sr-only">{t("Конструктор")}</h1>
@@ -333,15 +381,20 @@ export default function Builder({ bot, bots, setBot, update, publish, setBlockAr
         </span>
       </>}
       actions={<>
-        <IconButton icon={Archive} label={t('Архів блоків')} aria-haspopup="dialog" onClick={() => setArchiveOpen(true)} />
-        <IconButton icon={History} label={t("Версії")} onClick={() => setVersions(true)} />
-        <IconButton icon={Play} label={t("Тестовий чат")} onClick={() => setPreviewOptions(true)} />
-        <Button className="builder-publish" variant="primary" icon={Rocket} aria-label={t("Опублікувати")} title={t("Опублікувати")}
-          onClick={() => publish(bot.id)}><span>{t("Опублікувати")}</span></Button>
+        <IconButton icon={ListChecks} label={t('Масове виділення')} aria-pressed={Boolean(selection)} ref={selectionToggle}
+          onClick={() => setBulkIds(current => current ? null : new Set())} />
+        {!selection && <>
+          <IconButton icon={Archive} label={t('Архів блоків')} aria-haspopup="dialog" onClick={() => setArchiveOpen(true)} />
+          <IconButton icon={History} label={t("Версії")} onClick={() => setVersions(true)} />
+          <IconButton icon={Play} label={t("Тестовий чат")} onClick={() => setPreviewOptions(true)} />
+          <Button className="builder-publish" variant="primary" icon={Rocket} aria-label={t("Опублікувати")} title={t("Опублікувати")}
+            onClick={() => publish(bot.id)}><span>{t("Опублікувати")}</span></Button>
+        </>}
       </>}
       inspectorOpen={inspectorOpen} setInspectorOpen={setInspectorOpen}
       renderInspector={close => <BlockInspector block={selectedBlock} blocks={blocks} bot={bot} update={patch => edit(selectedBlock.id, patch)}
-        archive={() => archiveSelected(close)} remove={() => setDeleteBlock(true)} notify={notify} close={close} />} />
+        archive={() => archiveSelected(close)} remove={() => setDeleteRequest({ blocks: [selectedBlock], bulk: false })}
+        notify={notify} close={close} />} />
     {archiveOpen && <BlockArchive bot={bot} close={() => setArchiveOpen(false)} restore={restoreArchived} />}
     {add && <Modal title={t("Додати блок")} close={() => setAdd(null)}>
       <div className="choice-list">{['message','quiz','trivia'].map(type => { const Icon = blockIcons[type]; return <button type="button" key={type} onClick={() => insert(type)}><span className="metric-icon tone-blue"><Icon size={19} /></span><strong>{t(blockTypes[type])}</strong><ArrowRight size={17} /></button>; })}</div>
@@ -379,12 +432,10 @@ export default function Builder({ bot, bots, setBot, update, publish, setBlockAr
           }}>{t("Відновити в чернетку")}</Button></div>)}
       </div>
     </Modal>}
-    {deleteBlock && <Confirm close={() => setDeleteBlock(false)} title={t("Видалити блок?")} text={selectedBlock.title} onConfirm={() => {
-      update(bot.id, { blocks: draft.filter(b => b.id !== selectedBlock.id).map(b => ({
-        ...b, successTarget: b.successTarget === selectedBlock.id ? '' : b.successTarget,
-        buttons: b.buttons.map(button => button.target === selectedBlock.id ? { ...button, target: '' } : button),
-      })) });
-      setSelected(null);
-    }} />}
+    {deleteRequest && <Confirm close={() => setDeleteRequest(null)} onConfirm={confirmDeletion}
+      title={t(deleteRequest.bulk ? 'Видалити вибрані блоки?' : 'Видалити блок?')}
+      text={deleteRequest.bulk
+        ? t('Вибрано блоків: {count}. Блоки й переходи до них буде прибрано з чернетки.', { count: number(deleteRequest.blocks.length) })
+        : deleteRequest.blocks[0].title} />}
   </>;
 }

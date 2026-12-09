@@ -352,7 +352,7 @@ button.table-bot:hover strong { color: var(--primary-dark); text-decoration: und
 .builder-toolbar .icon-button, .flow-dock .icon-button { flex: none; }
 .builder-toolbar .button { min-height: 35px; }
 .builder-status { gap: 7px; white-space: nowrap; font-size: 11px; }
-.builder-toolbar [aria-expanded="true"], .flow-dock [aria-pressed="true"] { background: #e8efff; color: var(--primary-dark); }
+.builder-toolbar [aria-expanded="true"], .builder-toolbar [aria-pressed="true"], .flow-dock [aria-pressed="true"] { background: #e8efff; color: var(--primary-dark); }
 
 .builder-grid { position: relative; display: grid; flex: 1; grid-template-columns: minmax(0, 1fr); min-height: 0; }
 .builder-grid.with-inspector { grid-template-columns: minmax(0, 1fr) clamp(265px, 26vw, 340px); }
@@ -376,9 +376,12 @@ button.table-bot:hover strong { color: var(--primary-dark); text-decoration: und
 .flow-block-list > p { font-size: 12px; }
 .flow-block-list ul { list-style: none; padding: 0; margin: 0; overflow: auto; min-height: 0; }
 .flow-block-list li + li { margin-top: 4px; }
-.flow-block-list li button { display: flex; gap: 8px; width: 100%; align-items: center; justify-content: space-between; text-align: left; color: var(--ink); background: white; border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; }
-.flow-block-list li button[aria-pressed="true"] { background: #edf3ff; border-color: var(--primary); }
-.flow-block-list li button > span { min-width: 0; }
+.flow-block-list li :is(button, .flow-list-selection) { display: flex; gap: 8px; width: 100%; align-items: center; text-align: left; color: var(--ink); background: white; border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; }
+.flow-block-list li button { justify-content: space-between; }
+.flow-block-list li button[aria-pressed="true"], .flow-list-selection:has(:checked) { background: #edf3ff; border-color: var(--primary); }
+.flow-block-list li :is(button, .flow-list-selection) > span { min-width: 0; }
+.flow-list-selection { min-height: 44px; cursor: pointer; }
+.flow-list-selection:has(:disabled) { cursor: default; }
 .flow-block-list li button svg { flex: none; }
 .flow-block-list strong, .flow-block-list small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .flow-block-list small { margin-top: 3px; color: var(--subtle); font-size: 11px; }
@@ -399,6 +402,8 @@ button.table-bot:hover strong { color: var(--primary-dark); text-decoration: und
 .node-quiz .node-top { background: #fff4dc; color: #905209; }
 .node-trivia .node-top { background: #f6ebfe; color: #8140ac; }
 .node-top span { flex: 1; }
+.node-selection, .node-selection ~ label { cursor: pointer; }
+.node-start :is(.node-selection, .node-selection ~ label) { cursor: default; }
 .drag-handle { cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
 .drag-handle:active { cursor: grabbing; }
 .node-body { height: var(--node-summary); padding: 4px 8px; background: #fff; border: 0; display: block; width: 100%; text-align: left; color: #2a3c5a; overflow: hidden; }
@@ -416,6 +421,15 @@ button.table-bot:hover strong { color: var(--primary-dark); text-decoration: und
 .node-links button:hover { color: var(--primary); text-decoration: underline; }
 .node-links svg { flex: none; }
 .node-links span > span, .node-links button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.block-checkbox { accent-color: var(--primary); width: 16px; height: 16px; flex: none; margin: 0; }
+.block-checkbox:disabled { opacity: .55; }
+.block-selection-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; padding: 5px 10px;
+  background: #edf3ff; color: #304a77; border-block: 1px solid #d8e5fb; font-size: 12px;
+}
+.block-selection-bar .checkbox { min-height: 36px; cursor: pointer; }
+.block-selection-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-inline-start: auto; }
+.block-selection-actions .button { min-height: 32px; font-size: 12px; }
 .flow-port { position: absolute; top: 50%; width: 6px; height: 6px; transform: translateY(-50%); border-radius: 50%; background: #6281c2; }
 .flow-port-in { left: 1px; z-index: 1; pointer-events: none; }
 .flow-port-out { right: -6px; }
