@@ -1,8 +1,7 @@
-import { periods, sources } from './data.js';
+import { sources } from './data.js';
+import { loyaltyPeriods, periodName } from './loyalty-periods.js';
 import { messageError, t } from './i18n.js';
 
-const DAY = 86400000;
-const durations = [60000, DAY, 7 * DAY, 30 * DAY, 90 * DAY, 180 * DAY, 360 * DAY];
 export const AUTO_CHECK_INTERVAL = 60000;
 const stamp = now => new Date(now).toISOString();
 const personKey = (botId, personId) => botId + '/' + personId;
@@ -60,11 +59,13 @@ export function migrateDemo(state) {
 export function newJob(state, botId, scope, mode, now, id) {
   const config = state.loyalty[botId];
   if (!config?.enabled || state.checks[botId]?.state === 'running') return state;
-  const selected = (scope ? [scope] : periods).filter(period => config.rewards[period]?.enabled);
-  if (!selected.length) return state;
+  const eligible = loyaltyPeriods(config).filter(period => period.enabled && (!scope || period.id === scope));
+  if (!eligible.length) return state;
+  const selected = eligible.map(period => period.id);
+  const thresholds = Object.fromEntries(eligible.map(period => [period.id, period.threshold]));
   const queue = state.people.filter(p => p.botId === botId).map(p => p.id);
   const job = {
-    id, mode, selected, queue, state: 'running', total: queue.length, checked: 0,
+    id, mode, selected, thresholds, queue, state: 'running', total: queue.length, checked: 0,
     issued: 0, already: 0, skipped: 0, empty: 0, startedAt: stamp(now),
   };
   return {
@@ -112,6 +113,7 @@ export function advanceJobs(state, now, batchSize = 12) {
       continue;
     }
     const job = { ...previous };
+    const activePeriods = loyaltyPeriods(config).filter(period => period.enabled && job.selected.includes(period.id));
     const pending = job.queue.slice(job.checked, job.checked + batchSize);
     for (const personId of pending) {
       job.checked++;
@@ -120,13 +122,13 @@ export function advanceJobs(state, now, batchSize = 12) {
       const pausedAt = person?.subscribed ? NaN : Date.parse(person?.lastUnsubscribedAt);
       const membershipEnd = Number.isFinite(pausedAt) ? pausedAt : now;
       const membershipTime = membershipEnd - membershipStart - Math.max(0, Number(person?.pausedTime) || 0);
-      const due = job.selected.filter(period => config.rewards[period]?.enabled && membershipTime >= durations[periods.indexOf(period)]);
+      const due = activePeriods.filter(period => membershipTime >= (job.thresholds?.[period.id] ?? period.threshold));
       if (!person || (config.requires && !person.subscribed) || !due.length) {
         job.skipped++;
         continue;
       }
-      for (const period of due) {
-        const pool = botId + '/' + period;
+      for (const { id } of due) {
+        const pool = botId + '/' + id;
         const key = pool + '/' + personId;
         if (assigned.has(key)) { job.already++; continue; }
         const code = pools.get(pool)?.pop();
@@ -224,10 +226,10 @@ export function chatRewards(state, botId, personId) {
   if (!config?.enabled) return t('Програму лояльності вимкнено.');
   const person = state.people.find(p => p.botId === botId && p.id === personId);
   if (config.requires && person?.subscribed === false) return [config.missing, config.channelTitle || config.channel].filter(Boolean).join('\n');
-  const personal = state.codes.filter(code => code.botId === botId && code.usedBy === personId && periods.includes(code.scope));
-  return periods.filter(period => config.rewards[period].enabled).map(period => {
-    const code = personal.find(item => item.scope === period);
-    return t(period) + ' · ' + (code ? config.rewards[period].message + ' ' + code.code : t('Ваучер ще не видано'));
+  const personal = state.codes.filter(code => code.botId === botId && code.usedBy === personId);
+  return loyaltyPeriods(config).filter(period => period.enabled).map(period => {
+    const code = personal.find(item => item.scope === period.id);
+    return periodName(period) + ' · ' + (code ? period.message + ' ' + code.code : t('Ваучер ще не видано'));
   }).join('\n') || t('Наразі доступних винагород немає.');
 }
 

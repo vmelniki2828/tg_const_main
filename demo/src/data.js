@@ -1,6 +1,8 @@
 import { languages, locale } from './i18n.js';
 
-export const periods = ['1 хвилина', '24 години', '7 днів', '30 днів', '90 днів', '180 днів', '360 днів'];
+import { periods } from './loyalty-periods.js';
+
+export { periods };
 export const sources = ['Прямий перехід', 'Telegram-канал', 'Instagram', 'Розсилка', 'Партнери'];
 export const uid = () => crypto.randomUUID();
 const localeFormats = Object.fromEntries(Object.values(languages).map(({ locale: id }) => [id, {

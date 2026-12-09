@@ -4,8 +4,9 @@ import { ChevronRight, Download, FileUp, Gift, Plus, Rocket, Shuffle, Trash2, Us
 import { date, day, exportExcel, importCsv, uid } from './data';
 import { fillWinners, prizeSlots, setWinner } from './domain';
 import { MediaField } from './Media';
+import { matchesSearch } from './list-search.js';
 import { GiveawayVideo } from './GiveawayVideo';
-import { Button, Confirm, DataTable, Empty, Field, IconButton, Modal, PageHeader, PanelHeader, SectionTabs, Status } from './ui';
+import { Button, Confirm, DataTable, Empty, Field, IconButton, Modal, PageHeader, PanelHeader, SearchField, SectionTabs, Status } from './ui';
 
 const colors = [['color','Фон'], ['textColor','Основний текст'], ['winnerColor','Ім’я переможця']];
 const tabs = [['details','Деталі'], ['participants','Учасники'], ['prizes','Призи'], ['winners','Переможці'], ['publication','Публікація']];
@@ -19,6 +20,10 @@ export default function Giveaways({ data, bots, selectedBot, change, notify }) {
   const [confirm, setConfirm] = useState('');
   const [video, setVideo] = useState(null);
   const [query, setQuery] = useState('');
+  const [listQuery, setListQuery] = useState('');
+  const botNames = new Map(bots.map(bot => [bot.id, bot.name]));
+  const visible = data.giveaways.filter(item => matchesSearch(listQuery, item.name || t('Розіграш без назви'),
+    item.description, botNames.get(item.botId)));
   const giveaway = data.giveaways.find(item => item.id === selected) || data.giveaways[0];
   const channels = [...new Set(giveaway?.channels.split(/[\s,]+/).filter(Boolean))];
   const receipts = data.outbox.filter(item => item.giveawayId === giveaway?.id);
@@ -70,7 +75,10 @@ export default function Giveaways({ data, bots, selectedBot, change, notify }) {
     </PageHeader>
     <div className="feature-grid">
       <section className="panel"><PanelHeader title={t("Розіграші")} detail={data.giveaways.length + t(" у просторі")} />
-        <div className="vertical-list">{data.giveaways.map(item => <button type="button" key={item.id} aria-pressed={giveaway?.id === item.id} onClick={() => open(item.id)}>
+        {!!data.giveaways.length && <div className="panel-inset"><SearchField label={t('Пошук розіграшів')}
+          value={listQuery} onChange={setListQuery} placeholder={t('Назва, опис або бот')} /></div>}
+        {!visible.length && !!data.giveaways.length && <Empty title={t('Нічого не знайдено')} />}
+        <div className="vertical-list">{visible.map(item => <button type="button" key={item.id} aria-pressed={giveaway?.id === item.id} onClick={() => open(item.id)}>
           <Gift size={18} /><span>{item.name || t("Розіграш без назви")}<small>{date(item.when)}</small></span><ChevronRight size={16} /></button>)}</div>
       </section>
       {giveaway ? <section className="panel">
@@ -165,7 +173,7 @@ export default function Giveaways({ data, bots, selectedBot, change, notify }) {
         const next = { id, name, botId: form.get('bot'), description: '', channels: '', status: 'draft', when: day(0), participants: [],
           prizes: [newPrize(1, "Головний приз")], winners: [], color: '#3159e8', textColor: '#ffffff', winnerColor: '#a4f5d6', background: null };
         change(state => ({ ...state, giveaways: [next, ...state.giveaways] }), "Створено розіграш · " + name);
-        open(id); setCreate(false); notify("Чернетку створено");
+        open(id); setListQuery(''); setCreate(false); notify("Чернетку створено");
       }}><div className="dialog-content stack tight"><Field label={t("Назва")}><input name="name" required autoFocus /></Field>
         <Field label={t("Бот")}><select name="bot" defaultValue={selectedBot}>{bots.map(bot => <option value={bot.id} key={bot.id}>{bot.name}</option>)}</select></Field></div>
         <div className="dialog-actions"><Button onClick={() => setCreate(false)}>{t("Скасувати")}</Button><Button type="submit" variant="primary">{t("Створити")}</Button></div></form>

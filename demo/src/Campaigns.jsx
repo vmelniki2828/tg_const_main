@@ -3,9 +3,12 @@ import React, { useState } from 'react';
 import { CalendarDays, ChevronRight, Download, FileUp, Play, Plus, Search, Settings2, Square, Trash2, Trophy } from 'lucide-react';
 import { blockTypes, date, day, exportExcel, exportWorkbook, importCsv, number, periods, telegramHandle, uid } from './data';
 import { AUTO_CHECK_INTERVAL, cancelJob, newJob } from './domain';
-import { BotSelect, Button, Confirm, DataTable, Empty, Field, IconButton, PageHeader, PanelHeader, SectionTabs, Status } from './ui';
+import { BotSelect, Button, Confirm, DataTable, Empty, Field, IconButton, PageHeader, PanelHeader, SearchField, SectionTabs, Status } from './ui';
 import AttemptDetails from './AttemptDetails';
 import QuizDraftForm from './QuizDraftForm';
+import LoyaltyPeriodForm from './LoyaltyPeriodForm';
+import { formatPeriodDuration, loyaltyPeriods, periodName, saveLoyaltyPeriod } from './loyalty-periods.js';
+import { matchesSearch } from './list-search.js';
 import { createQuizDraft } from './quiz-draft.js';
 import { archiveHref } from './workspace-api';
 
@@ -14,7 +17,7 @@ async function downloadReport(notify, name, headers, rows) {
   catch { notify("Не вдалося створити звіт"); }
 }
 
-export function CodeInventory({ data, bot, scope, change, notify }) {
+export function CodeInventory({ data, bot, scope, change, notify, rewardPeriod }) {
   const [text, setText] = useState('');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
@@ -22,7 +25,7 @@ export function CodeInventory({ data, bot, scope, change, notify }) {
   const codes = data.codes.filter(code => code.botId === bot.id && code.scope === scope);
   const filtered = codes.filter(code => code.code.toLowerCase().includes(query.toLowerCase()) && (filter === 'all' || Boolean(code.usedBy) === (filter === 'used')));
   const available = codes.filter(code => !code.usedBy).length;
-  const scopeName = periods.includes(scope) ? scope : bot.blocks.find(block => block.id === scope)?.title || "Ваучери";
+  const scopeName = rewardPeriod ? periodName(rewardPeriod) : bot.blocks.find(block => block.id === scope)?.title || "Ваучери";
   function add(raw) {
     const values = importCsv(raw).flatMap(row => row.length === 1 ? row[0].split(/\s+/) : [row[0]])
       .filter(code => code && !/^(?:code|promocode|promo_code|voucher|промокод|код|ваучер)$/i.test(code));
@@ -45,7 +48,7 @@ export function CodeInventory({ data, bot, scope, change, notify }) {
   return <section className="panel inventory">
     <PanelHeader title={t("Ваучери")} detail={number(available) + t(" доступно · ") + number(codes.length - available) + t(" видано")}>
       <Button icon={Download} onClick={() => downloadReport(notify, 'brandbot-vouchers', [t("Код"), t("Статус"), t("Учасник")], codes.map(code => [code.code, code.usedBy ? t("Видано") : t("Доступний"), code.usedBy]))}>Excel</Button>
-      {data.archive && <a className="button secondary" href={archiveHref(periods.includes(scope) ? 'loyalty' : 'codes', bot.id, '', scope)}>{t("Ваучери в архіві")}</a>}
+      {data.archive && (!rewardPeriod || periods.includes(scope)) && <a className="button secondary" href={archiveHref(rewardPeriod ? 'loyalty' : 'codes', bot.id, '', scope)}>{t("Ваучери в архіві")}</a>}
     </PanelHeader>
     <div className="inventory-form">
       <form className="inline-input" onSubmit={e => { e.preventDefault(); add(text); }}>
@@ -81,9 +84,12 @@ export function Quizzes({ data, bot, bots, setBot, change, notify }) {
   const [outcome, setOutcome] = useState('all');
   const [detail, setDetail] = useState(null);
   const [creating, setCreating] = useState(false);
+  const [blockQuery, setBlockQuery] = useState('');
   if (!bot) return <><PageHeader title={t("Квізи та вікторини")} /><Empty title={t("Спочатку створіть бота")} /></>;
   const blocks = [...new Map([...bot.published, ...bot.blocks].filter(block => block.type === type).map(block => [block.id, block])).values()];
-  const block = blocks.find(block => block.id === selected) || blocks[0];
+  const visible = blocks.filter(block => matchesSearch(blockQuery, block.title, block.text,
+    ...(block.questions || []).map(question => question.text)));
+  const block = visible.find(block => block.id === selected) || visible[0];
   const published = new Set(bot.published.map(item => item.id));
   const builder = '#builder/' + bot.id + (block ? '?' + new URLSearchParams({ block: block.id }) : '');
   function saveQuiz(input) {
@@ -98,6 +104,7 @@ export function Quizzes({ data, bot, bots, setBot, change, notify }) {
     }, 'Створено чернетку квізу · ' + input.title.trim());
     if (!changed) throw messageError('Не вдалося створити чернетку квізу.');
     setType('quiz');
+    setBlockQuery('');
     setSelected(quiz.id);
     setTab('results');
     setSearch('');
@@ -127,14 +134,17 @@ export function Quizzes({ data, bot, bots, setBot, change, notify }) {
       <Button icon={Plus} variant="primary" onClick={() => setCreating(true)}>{t('Створити квіз')}</Button>
     </PageHeader>
     <SectionTabs values={[[ 'quiz',t("Квізи") ], [ 'trivia',t("Вікторини") ]]} value={type} onChange={setType} label={t("Тип інтерактиву")} />
-    {!block ? <section className="panel"><Empty title={t("У сценарії немає блоків цього типу")}><a className="button secondary" href={builder}>{t("Відкрити конструктор")}</a></Empty></section> :
+    {!blocks.length ? <section className="panel"><Empty title={t("У сценарії немає блоків цього типу")}><a className="button secondary" href={builder}>{t("Відкрити конструктор")}</a></Empty></section> :
       <div className="feature-grid">
         <section className="panel">
           <PanelHeader title={type === 'quiz' ? t("Квізи бота") : t("Вікторини бота")} detail={blocks.length + t(" у сценарії")} />
-          <div className="vertical-list">{blocks.map(item => <button key={item.id} type="button" aria-pressed={block.id === item.id} onClick={() => setSelected(item.id)}>
+          <div className="panel-inset"><SearchField label={t(type === 'quiz' ? 'Пошук квізів' : 'Пошук вікторин')}
+            value={blockQuery} onChange={setBlockQuery} placeholder={t('Назва або текст запитання')} /></div>
+          {!visible.length && <Empty title={t('Нічого не знайдено')} />}
+          <div className="vertical-list">{visible.map(item => <button key={item.id} type="button" aria-pressed={block?.id === item.id} onClick={() => setSelected(item.id)}>
             <Trophy size={18} /><span>{item.title}<small>{published.has(item.id) ? t(blockTypes[item.type]) : t('Чернетка')}</small></span><ChevronRight size={16} /></button>)}</div>
         </section>
-        <div className="stack">
+        {block && <div className="stack">
           <section className="panel"><PanelHeader title={block.title} detail={block.text}>
             <div className="row-actions">
               {!published.has(block.id) && <Status value="draft" />}
@@ -159,7 +169,7 @@ export function Quizzes({ data, bot, bots, setBot, change, notify }) {
             </>}
           </section>
           {tab === 'codes' && <CodeInventory key={block.id} data={data} bot={bot} scope={block.id} change={change} notify={notify} />}
-        </div>
+        </div>}
       </div>}
     {creating && <QuizDraftForm bot={bot} close={() => setCreating(false)} save={saveQuiz} notify={notify} />}
     {detail && <AttemptDetails attempt={detail} close={() => setDetail(null)} />}
@@ -167,14 +177,37 @@ export function Quizzes({ data, bot, bots, setBot, change, notify }) {
 }
 
 export function Loyalty({ data, bot, bots, setBot, change, notify }) {
-  const [period, setPeriod] = useState(periods[1]);
+  const [periodId, setPeriodId] = useState(periods[1]);
+  const [editing, setEditing] = useState(null);
   if (!bot) return <><PageHeader title={t("Лояльність")} /><Empty title={t("Спочатку створіть бота")} /></>;
   const config = data.loyalty[bot.id];
   const job = data.checks[bot.id];
   const running = job?.state === 'running';
-  const enabledPeriods = periods.filter(item => config.rewards[item].enabled);
-  function save(patch) { change(state => ({ ...state, loyalty: { ...state.loyalty, [bot.id]: { ...state.loyalty[bot.id], ...patch } } })); }
-  function reward(patch) { save({ rewards: { ...config.rewards, [period]: { ...config.rewards[period], ...patch } } }); }
+  const options = loyaltyPeriods(config);
+  const byId = new Map(options.map(item => [item.id, item]));
+  const period = byId.get(periodId) || options[0];
+  const enabledPeriods = options.some(item => item.enabled);
+  function periodLabel(id) { return byId.has(id) ? periodName(byId.get(id)) : t(id); }
+  function updateConfig(update) {
+    return change(state => ({
+      ...state, loyalty: { ...state.loyalty, [bot.id]: update(state.loyalty[bot.id]) },
+    }));
+  }
+  function save(patch) { updateConfig(current => ({ ...current, ...patch })); }
+  function reward(patch) {
+    updateConfig(current => ({ ...current, rewards: {
+      ...current.rewards, [period.id]: { ...current.rewards[period.id], ...patch },
+    } }));
+  }
+  function savePeriod(values) {
+    const id = editing === 'new' ? 'period-' + uid() : editing;
+    if (!updateConfig(current => saveLoyaltyPeriod(current, id, values))) {
+      throw messageError('Не вдалося зберегти період.');
+    }
+    setPeriodId(id);
+    setEditing(null);
+    notify('Період збережено');
+  }
   function start(scope) {
     const now = Date.now(), id = uid();
     change(state => newJob(state, bot.id, scope, 'manual', now, id), "Запущено перевірку · " + bot.name);
@@ -182,9 +215,9 @@ export function Loyalty({ data, bot, bots, setBot, change, notify }) {
   return <>
     <PageHeader title={t("Лояльність")} description={t("Умови участі, періоди винагород і перевірка видачі ваучерів.")}>
       <BotSelect bots={bots} value={bot.id} onChange={setBot} />
-      <Button variant="primary" icon={Play} onClick={() => start(null)} disabled={!config.enabled || !enabledPeriods.length || running}>{t("Перевірити всі періоди")}</Button>
+      <Button variant="primary" icon={Play} onClick={() => start(null)} disabled={!config.enabled || !enabledPeriods || running}>{t("Перевірити всі періоди")}</Button>
       <Button icon={Download} onClick={() => downloadReport(notify, 'brandbot-loyalty', [t("Період"),t("Ваучер"),t("Учасник")],
-        data.codes.filter(code => code.botId === bot.id && periods.includes(code.scope)).map(code => [t(code.scope), code.code, code.usedBy]))}>{t("Експорт Excel")}</Button>
+        data.codes.filter(code => code.botId === bot.id && byId.has(code.scope)).map(code => [periodLabel(code.scope), code.code, code.usedBy]))}>{t("Експорт Excel")}</Button>
     </PageHeader>
     <div className="feature-grid">
       <div className="stack">
@@ -193,34 +226,50 @@ export function Loyalty({ data, bot, bots, setBot, change, notify }) {
           <div className="panel-inset stack tight">
             <label className="toggle"><input type="checkbox" checked={config.enabled} onChange={e => save({ enabled: e.target.checked })} /><span>{t("Програму увімкнено")}</span></label>
             <label className="toggle"><input type="checkbox" checked={config.auto} onChange={e => save({ auto: e.target.checked, nextCheckAt: Date.now() + AUTO_CHECK_INTERVAL })} /><span>{t("Автоперевірка щохвилини для активного бота")}</span></label>
-            {config.enabled && config.auto && bot.status === 'active' && enabledPeriods.length > 0 && <small className="muted">{t("Наступна перевірка")} {new Date(config.nextCheckAt).toLocaleTimeString(locale())}</small>}
+            {config.enabled && config.auto && bot.status === 'active' && enabledPeriods && <small className="muted">{t("Наступна перевірка")} {new Date(config.nextCheckAt).toLocaleTimeString(locale())}</small>}
             <label className="toggle"><input type="checkbox" checked={config.requires} onChange={e => save({ requires: e.target.checked })} /><span>{t("Потрібна підписка на канал")}</span></label>
             {config.requires && <><Field label={t("Telegram-канал")}><input value={config.channel} placeholder="@channel" onChange={e => save({ channel: e.target.value })} /></Field>
               <Field label={t("Назва каналу")}><input value={config.channelTitle} onChange={e => save({ channelTitle: e.target.value })} /></Field>
               <Field label={t("Повідомлення для непідписаних")}><textarea rows={2} value={config.missing} onChange={e => save({ missing: e.target.value })} /></Field></>}
           </div>
         </section>
-        <section className="panel"><PanelHeader title={t("Періоди")} /><div className="vertical-list">{periods.map(item => <button key={item} type="button" aria-pressed={period === item} onClick={() => setPeriod(item)}>
-          <CalendarDays size={17} /><span>{t(item)}<small>{config.rewards[item].enabled ? t("Увімкнено") : t("Вимкнено")}</small></span><ChevronRight size={16} /></button>)}</div></section>
+        <section className="panel">
+          <PanelHeader title={t('Періоди')}>
+            <Button icon={Plus} onClick={() => setEditing('new')}>{t('Додати період')}</Button>
+          </PanelHeader>
+          <div className="vertical-list">{options.map(item => <button key={item.id} type="button"
+            aria-pressed={period?.id === item.id} onClick={() => setPeriodId(item.id)}>
+            <CalendarDays size={17} /><span>{periodName(item)}<small>
+              {item.name && formatPeriodDuration(item.duration) + ' · '}{t(item.enabled ? 'Увімкнено' : 'Вимкнено')}
+            </small></span><ChevronRight size={16} />
+          </button>)}</div>
+        </section>
       </div>
       <div className="stack">
-        <section className="panel">
-          <PanelHeader title={t("Винагорода · ") + t(period)}><Button icon={Play} onClick={() => start(period)} disabled={!config.enabled || !config.rewards[period].enabled || running}>{t("Перевірити цей період")}</Button></PanelHeader>
+        {period && <section className="panel">
+          <PanelHeader title={t('Винагорода · ') + periodName(period)} detail={period.name ? formatPeriodDuration(period.duration) : undefined}>
+            <div className="row-actions">
+              <Button icon={Settings2} onClick={() => setEditing(period.id)}>{t('Налаштувати період')}</Button>
+              <Button icon={Play} onClick={() => start(period.id)} disabled={!config.enabled || !period.enabled || running}>{t('Перевірити цей період')}</Button>
+            </div>
+          </PanelHeader>
           <div className="panel-inset stack tight">
-            <label className="toggle"><input type="checkbox" checked={config.rewards[period].enabled} onChange={e => reward({ enabled: e.target.checked })} /><span>{t("Видавати винагороду")}</span></label>
-            <Field label={t("Повідомлення про винагороду")}><textarea rows={2} value={config.rewards[period].message} onChange={e => reward({ message: e.target.value })} /></Field>
+            <label className="toggle"><input type="checkbox" checked={period.enabled} onChange={e => reward({ enabled: e.target.checked })} /><span>{t("Видавати винагороду")}</span></label>
+            <Field label={t("Повідомлення про винагороду")}><textarea rows={2} value={period.message} onChange={e => reward({ message: e.target.value })} /></Field>
             {job && <div className="job">
               <strong role="status">{running ? t("Перевірка учасників") : job.state === 'done' ? t("Перевірку завершено") : t("Перевірку скасовано")}</strong>
-              <small>{job.mode === 'auto' ? t("Автоматично") : t("Вручну")} · {job.selected.map(item => t(item)).join(', ')}</small>
+              <small>{job.mode === 'auto' ? t("Автоматично") : t("Вручну")} · {job.selected.map(periodLabel).join(', ')}</small>
               <span>{job.checked} {t("з")} {job.total} {t("учасників")}</span>
               <progress aria-label={t("Перевірено учасників")} value={job.total ? job.checked : Number(!running)} max={Math.max(1, job.total)} />
               <div className="job-counts"><span>{t("Видано")} <b>{job.issued}</b></span><span>{t("Видано раніше")} <b>{job.already}</b></span><span>{t("Пропущено")} <b>{job.skipped}</b></span><span>{t("Бракує кодів")} <b>{job.empty}</b></span></div>
               {running && <Button icon={Square} onClick={() => change(state => cancelJob(state, bot.id, Date.now()))}>{t("Скасувати перевірку")}</Button>}
             </div>}
           </div>
-        </section>
-        <CodeInventory key={bot.id + period} data={data} bot={bot} scope={period} change={change} notify={notify} />
+        </section>}
+        {period && <CodeInventory key={period.id} data={data} bot={bot} scope={period.id}
+          rewardPeriod={period} change={change} notify={notify} />}
       </div>
     </div>
+    {editing && <LoyaltyPeriodForm key={editing} period={byId.get(editing)} save={savePeriod} close={() => setEditing(null)} />}
   </>;
 }

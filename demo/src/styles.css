@@ -211,6 +211,8 @@ button.table-bot:hover strong { color: var(--primary-dark); text-decoration: und
 .search-field:focus-within { outline: 2px solid #416cff; outline-offset: 2px; }
 .bot-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 13px; padding: 0 21px 21px; }
 .bot-card { border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+.bot-card-bottom { flex-wrap: wrap; }
+.loyalty-period-form :is(input:not([type="checkbox"]), select, textarea):user-invalid { border-color: #a32343; }
 .bot-card-top, .bot-card-bottom { display: flex; justify-content: space-between; align-items: center; gap: 7px; }
 .bot-card h3 { font-size: 15px; margin-top: 9px; }
 .bot-card p { color: var(--muted); min-height: 40px; margin: 10px 0; font-size: 12px; line-height: 1.5; }

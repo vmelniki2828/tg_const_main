@@ -1,6 +1,6 @@
 import { locale, t } from './i18n.js';
 import React from 'react';
-import { Activity, Bot, CalendarDays, CircleCheck, Download, Ellipsis, Gift, Plus, Trophy, UsersRound } from 'lucide-react';
+import { Activity, BarChart3, Bot, CalendarDays, CircleCheck, Download, Ellipsis, Gift, Plus, Trophy, UsersRound } from 'lucide-react';
 import { date, exportWorkbook, number, telegramHandle } from './data';
 import { extendDaily, localSnapshotActivity, mergeSnapshotDaily, periodBounds, reportActivity, reportSheets } from './reports';
 import { BotMark, Button, DataTable, IconButton, LinkAction, PageHeader, PanelHeader, Status } from './ui';
@@ -17,7 +17,13 @@ export function ActivityChart(props) {
   </section>}><Chart {...props} /></React.Suspense>;
 }
 
-export function BotTable({ list, open, onActions }) {
+export function BotStatisticsLink({ bot }) {
+  const label = t('Статистика');
+  return <a className="button secondary" href={'#analytics/' + encodeURIComponent(bot.id)}
+    aria-label={label + ' · ' + bot.name}><BarChart3 size={16} aria-hidden="true" />{label}</a>;
+}
+
+export function BotTable({ list, open, onActions, showStatistics = false }) {
   return <DataTable label={t("Список ботів")} headings={[t("Бот"), t("Статус"), t("Аудиторія"), t("Оновлено"), '']} empty={!list.length}>
     {list.map(bot => <tr key={bot.id}>
       <th scope="row"><button className="table-bot" type="button" onClick={() => open(bot.id)}><BotMark bot={bot} />
@@ -25,7 +31,8 @@ export function BotTable({ list, open, onActions }) {
       <td><Status value={bot.status} /></td>
       <td className="numeric">{number(bot.users)}</td>
       <td className="muted">{date(bot.updated)}</td>
-      <td><IconButton icon={Ellipsis} label={t("Дії для ") + bot.name} onClick={() => onActions(bot)} /></td>
+      <td><div className="row-actions">{showStatistics && <BotStatisticsLink bot={bot} />}
+        <IconButton icon={Ellipsis} label={t("Дії для ") + bot.name} onClick={() => onActions(bot)} /></div></td>
     </tr>)}
   </DataTable>;
 }

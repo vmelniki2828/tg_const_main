@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { Activity, ArrowRight, Bot, Download, Ellipsis, FlaskConical, KeyRound, LogOut, Plus, Search, Trash2 } from 'lucide-react';
 import { download, number, statusLabel, telegramHandle, uid } from './data';
 import { BotMark, Brand, Button, Confirm, DataTable, Empty, Field, IconButton, Modal, PageHeader, PanelHeader, SectionTabs, Status } from './ui';
-import { BotTable } from './Dashboard';
+import { BotStatisticsLink, BotTable } from './Dashboard';
 import { makeDemoCredential, validDemoPassword } from './local-store';
 import { copiedWorkspace } from './workspace-mode';
 
@@ -23,11 +23,12 @@ export function Bots({ data, newBot, openBot, onActions }) {
       </PanelHeader>
       <div className="table-filters"><label className="search-field"><Search size={17} /><input type="search" aria-label={t("Пошук бота")} placeholder={t("Ім’я або Telegram")} value={query} onChange={e => setQuery(e.target.value)} /></label>
         <select aria-label={t("Статус бота")} value={filter} onChange={e => setFilter(e.target.value)}><option value="all">{t("Усі статуси")}</option>{Object.entries(statusLabel).map(([id,label]) => <option value={id} key={id}>{t(label)}</option>)}</select></div>
-      {view === 'list' ? <BotTable list={copiedWorkspace ? visible : visible.map(bot => ({ ...bot, users: data.people.filter(person => person.botId === bot.id).length }))} open={openBot} onActions={onActions} /> :
+      {view === 'list' ? <BotTable list={copiedWorkspace ? visible : visible.map(bot => ({ ...bot, users: data.people.filter(person => person.botId === bot.id).length }))} open={openBot} onActions={onActions} showStatistics /> :
         visible.length ? <div className="bot-cards">{visible.map(bot => <article className="bot-card" key={bot.id}>
           <div className="bot-card-top"><BotMark bot={bot} /><IconButton icon={Ellipsis} label={t("Дії для ") + bot.name} onClick={() => onActions(bot)} /></div>
           <h3>{bot.name}</h3>{bot.handle && <span className="muted">{telegramHandle(bot.handle)}</span>}<p>{bot.description || t("Опис ще не додано.")}</p>
-          <div className="bot-card-bottom"><Status value={bot.status} /><Button variant="ghost" icon={ArrowRight} onClick={() => openBot(bot.id)}>{t("Відкрити")}</Button></div>
+          <div className="bot-card-bottom"><Status value={bot.status} /><div className="row-actions"><BotStatisticsLink bot={bot} />
+            <Button variant="ghost" icon={ArrowRight} onClick={() => openBot(bot.id)}>{t("Відкрити")}</Button></div></div>
         </article>)}</div> : <Empty />}
     </section>
   </>;

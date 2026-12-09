@@ -1,6 +1,6 @@
 import { t } from './i18n.js';
 import React, { useEffect, useId, useRef } from 'react';
-import { Activity, Bot, ChevronRight, CircleDot, Compass, Layers, Orbit, Sparkles, Triangle, X } from 'lucide-react';
+import { Activity, Bot, ChevronRight, CircleDot, Compass, Layers, Orbit, Search, Sparkles, Triangle, X } from 'lucide-react';
 import { statusLabel } from './data';
 
 const botIcons = { pulse: Activity, orbit: Orbit, studio: Triangle, forma: Layers, north: Compass };
@@ -55,6 +55,12 @@ export function BotSelect({ bots, value, onChange }) {
     {!bots.length && <option value="">{t("Ботів немає")}</option>}
     {bots.map(bot => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
   </select>;
+}
+
+export function SearchField({ label, placeholder, value, onChange }) {
+  return <label className="search-field"><Search size={17} aria-hidden="true" />
+    <input type="search" aria-label={label} placeholder={placeholder} value={value} onChange={event => onChange(event.target.value)} />
+  </label>;
 }
 
 export function Field({ label, children, help }) {

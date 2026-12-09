@@ -3,6 +3,7 @@ import test from 'node:test';
 import ExcelJS from 'exceljs';
 import { createDemo, periods, workbookBuffer } from '../src/data.js';
 import { advanceJobs, cancelJob, chatRewards, fillWinners, logChat, migrateDemo, newJob, prizeSlots, publishScenario, recordAttempt, setWinner, startTarget } from '../src/domain.js';
+import { loyaltyPeriods, saveLoyaltyPeriod } from '../src/loyalty-periods.js';
 import { makeDemoCredential, readWorkspace, saveWorkspace, validDemoPassword } from '../src/local-store.js';
 import { periodBounds, reportActivity, reportSheets } from '../src/reports.js';
 
@@ -70,6 +71,37 @@ test('only active bots start automatic loyalty sweeps', () => {
   assert.equal(next.checks.pulse.mode, 'auto');
   assert.equal(next.checks.orbit, undefined);
   assert.ok(next.loyalty.pulse.nextCheckAt > now);
+});
+
+test('custom loyalty periods drive checks and retain their voucher scope when edited', () => {
+  const state = workspace();
+  const botId = 'pulse', scope = 'period-custom', hour = 3600000;
+  state.people = [
+    { id: 'ready', botId, subscribed: true, joined: new Date(now - 2 * hour).toISOString() },
+    { id: 'early', botId, subscribed: true, joined: new Date(now - hour).toISOString() },
+  ];
+  const settings = { name: 'Two hours', amount: 2, unit: 'hour', enabled: true, message: 'Your reward' };
+  const config = state.loyalty[botId];
+  state.loyalty[botId] = saveLoyaltyPeriod(config, scope, settings);
+  state.codes = ['A', 'B'].map(code => ({ id: code, botId, scope, code, usedBy: '' }));
+  assert.equal(loyaltyPeriods(config).find(period => period.id === periods[1]).threshold, 24 * hour);
+  assert.equal(loyaltyPeriods(state.loyalty[botId]).at(-1).threshold, 2 * hour);
+  assert.throws(() => saveLoyaltyPeriod(config, scope, { ...settings, amount: 1.5 }));
+
+  const started = newJob(state, botId, scope, 'manual', now, 'custom');
+  started.loyalty[botId] = saveLoyaltyPeriod(started.loyalty[botId], scope, { ...settings, name: 'Renamed', amount: 1 });
+  const first = advanceJobs(started, now);
+  assert.equal(first.checks[botId].issued, 1);
+  assert.equal(first.codes.find(code => code.usedBy === 'ready').scope, scope);
+  assert.match(chatRewards(first, botId, 'ready'), /Renamed · Your reward/);
+
+  first.loyalty[botId].auto = true;
+  first.loyalty[botId].nextCheckAt = now;
+  const next = advanceJobs(first, now);
+  assert.equal(next.checks[botId].mode, 'auto');
+  assert.ok(next.checks[botId].selected.includes(scope));
+  assert.equal(next.codes.find(code => code.usedBy === 'early').scope, scope);
+  assert.equal(next.codes.filter(code => code.usedBy === 'ready').length, 1);
 });
 
 test('publication validates transitions and keeps a detached history snapshot', () => {
