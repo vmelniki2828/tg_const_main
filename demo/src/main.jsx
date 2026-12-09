@@ -2,7 +2,7 @@ import { errorText, eventTitle, getLanguage, subscribeLanguage, t } from './i18n
 import LanguageSelect from './LanguageSelect';
 import React, { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, ArrowRight, BarChart3, Bell, Bot, ChevronDown, ChevronRight, CircleCheck, Database, FlaskConical, Gift, LayoutDashboard, LogOut, Menu, Pause, Play, Search, Settings, Settings2, ShieldCheck, Trash2, Ticket, Trophy, Waypoints, X } from 'lucide-react';
+import { Activity, BarChart3, Bell, Bot, ChevronDown, ChevronRight, CircleCheck, Database, FlaskConical, Gift, LayoutDashboard, LogOut, Menu, Pause, Play, Search, Settings, Settings2, ShieldCheck, Trash2, Ticket, Trophy, Waypoints, X } from 'lucide-react';
 import '@fontsource-variable/inter';
 import './styles.css';
 import { createDemo, date, day, makeBot, periods, telegramHandle, uid } from './data';
@@ -13,7 +13,7 @@ import { Loyalty, Quizzes } from './Campaigns';
 import Giveaways from './Giveaways';
 import Vouchers from './Vouchers';
 import { BotForm, Bots, initials, Login, Settings as WorkspaceSettings, Team } from './Management';
-import { BotMark, Brand, Button, Confirm, Empty, IconButton, Modal } from './ui';
+import { Brand, Button, Confirm, IconButton, Modal } from './ui';
 import { advanceJobs, chatRewards, logChat, migrateDemo, publishScenario, recordAttempt, removeDraftBlocks } from './domain';
 import { activeScenario, setBlocksArchived } from './campaign-archive.js';
 import { clearAssets, readProfile, saveProfile } from './local-store';
@@ -21,8 +21,10 @@ import { copiedWorkspace, productionStudio } from './workspace-mode';
 import { createBrowserWorkspace, createRemoteWorkspace } from './workspace-store';
 import { WorkspaceSample, WorkspaceScreen, WorkspaceStatus } from './WorkspaceScreens';
 
+import WorkspaceSearch from './WorkspaceSearch';
+
 const Archive = lazy(() => import('./Archive'));
-const Studio = lazy(() => import('./Studio'));
+const LiveAdmin = lazy(() => import('./LiveAdmin'));
 
 const platformPages = [
   ['overview', 'Огляд', LayoutDashboard], ['bots', 'Мої боти', Bot], ['builder', 'Конструктор', Waypoints],
@@ -40,23 +42,6 @@ function route() {
   const [page, bot] = path.split('/');
   return { page: page === 'preview' || pages.some(item => item[0] === page) ? page : 'overview',
     bot, query, start: new URLSearchParams(query).get('start') || '' };
-}
-
-function GlobalSearch({ data, close, go, openBot }) {
-  const [term, setTerm] = useState('');
-  const q = term.trim().toLowerCase();
-  const botResults = data.bots.filter(bot => (bot.name + ' ' + bot.handle).toLowerCase().includes(q));
-  const pageResults = pages.filter(item => t(item[1]).toLocaleLowerCase().includes(q));
-  return <Modal title={t("Пошук у Brandbot")} close={close}>
-    <div className="dialog-content search-dialog">
-      <label className="search-field"><Search size={19} /><input type="search" autoFocus aria-label={t("Шукати бота або розділ")} placeholder={t("Ім’я бота або розділ")} value={term} onChange={e => setTerm(e.target.value)} /></label>
-      <div className="choice-list">
-        {botResults.map(bot => <button key={bot.id} type="button" onClick={() => { openBot(bot.id); close(); }}><BotMark bot={bot} /><strong>{bot.name}</strong><ArrowRight size={17} /></button>)}
-        {pageResults.map(([id, name, Icon]) => <button type="button" key={id} onClick={() => { go(id); close(); }}><Icon size={18} /><strong>{t(name)}</strong><ArrowRight size={17} /></button>)}
-      </div>
-      {!botResults.length && !pageResults.length && <Empty />}
-    </div>
-  </Modal>;
 }
 
 function WorkspaceApp() {
@@ -355,7 +340,7 @@ function App({ store, snapshot }) {
       if (botId === id) setBotId(data.bots.find(item => item.id !== id)?.id || '');
       notify("Бота видалено");
     }} />}
-    {overlay === 'search' && <GlobalSearch data={data} go={go} openBot={openBot} close={() => setOverlay(null)} />}
+    {overlay === 'search' && <WorkspaceSearch bots={data.bots} pages={pages} go={go} openBot={openBot} close={() => setOverlay(null)} />}
     {overlay === 'activity' && <Modal title={t("Сповіщення")} detail={t("Останні дії в робочому просторі")} close={() => setOverlay(null)}>
       <div className="dialog-content event-list">{data.events.map(item => <article key={item.id}><span className="metric-icon tone-blue"><Activity size={17} /></span><div><strong>{eventTitle(item.title)}</strong><small>{t(item.detail)} · {date(item.when)}</small></div></article>)}</div>
     </Modal>}
@@ -367,5 +352,5 @@ function App({ store, snapshot }) {
 }
 
 createRoot(document.getElementById('root')).render(productionStudio
-  ? <Suspense fallback={<p role="status">{t('Завантажуємо конструктор…')}</p>}><Studio /></Suspense>
+  ? <Suspense fallback={<p role="status">{t('Завантаження…')}</p>}><LiveAdmin /></Suspense>
   : <WorkspaceApp />);

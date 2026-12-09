@@ -16,7 +16,7 @@ import { messagePlainText } from './message-format.js';
 import { createQuizDraft } from './quiz-draft.js';
 import { archiveHref } from './workspace-api';
 
-export function Quizzes({ data, bot, bots, setBot, change, setBlockArchive, notify }) {
+export function Quizzes({ data, bot, bots, setBot, change, setBlockArchive, notify, renderResults }) {
   const [type, setType] = useState('quiz');
   const [view, setView] = useState('current');
   const [selected, setSelected] = useState('');
@@ -31,11 +31,12 @@ export function Quizzes({ data, bot, bots, setBot, change, setBlockArchive, noti
   const campaigns = interactiveBlocks(bot, type);
   const archived = campaigns.filter(block => archivedCampaign(bot, block.id))
     .sort((a, b) => archivedCampaign(bot, b.id).when.localeCompare(archivedCampaign(bot, a.id).when));
-  const blocks = archive ? archived : campaigns.filter(block => !archivedCampaign(bot, block.id));
+  const published = new Set(bot.published.map(item => item.id));
+  const blocks = archive ? archived : campaigns.filter(block => !archivedCampaign(bot, block.id))
+    .sort((a, b) => Number(published.has(b.id)) - Number(published.has(a.id)));
   const visible = blocks.filter(block => matchesSearch(blockQuery, block.title, messagePlainText(block.text, block.textFormatted),
     ...(block.questions || []).map(question => messagePlainText(question.text, question.formatted))));
   const block = visible.find(block => block.id === selected) || visible[0];
-  const published = new Set(bot.published.map(item => item.id));
   const builder = '#builder/' + bot.id + (block ? '?' + new URLSearchParams({ block: block.id }) : '');
   function saveQuiz(input) {
     let quiz;
@@ -82,7 +83,7 @@ export function Quizzes({ data, bot, bots, setBot, change, setBlockArchive, noti
   return <>
     <PageHeader title={t("Квізи та вікторини")} description={t("Результати проходження та ваучери для учасників.")}>
       <BotSelect bots={bots} value={bot.id} onChange={setBot} />
-      <Button icon={Download} disabled={!filtered.length} onClick={exportResults}>{t("Експорт Excel")}</Button>
+      {!renderResults && <Button icon={Download} disabled={!filtered.length} onClick={exportResults}>{t("Експорт Excel")}</Button>}
       <Button icon={Plus} variant="primary" onClick={() => setCreating(true)}>{t('Створити квіз')}</Button>
     </PageHeader>
     <div className="campaign-filters">
@@ -112,11 +113,11 @@ export function Quizzes({ data, bot, bots, setBot, change, setBlockArchive, noti
               <Button icon={archive ? ArchiveRestore : Archive} onClick={changeArchive}>
                 {t(archive ? 'Повернути з архіву' : 'Архівувати')}
               </Button>
-              {tab === 'codes' && <a className="button secondary" href={vouchersHref(bot.id, type, block.id)}>{t('Керувати ваучерами')}</a>}
+              {(renderResults || tab === 'codes') && <a className="button secondary" href={vouchersHref(bot.id, type, block.id)}>{t('Керувати ваучерами')}</a>}
               {data.archive && <a className="button secondary" href={archiveHref(type === 'trivia' ? 'trivia' : 'attempts', bot.id, '', block.id)}>{t("Спроби в архіві")}</a>}
             </div>
           </PanelHeader>
-            <div className="summary-strip">
+            {!renderResults && <><div className="summary-strip">
               <div><small>{t("Спроби")}</small><strong>{number(results.length)}</strong></div>
               <div><small>{t("Успішно")}</small><strong>{number(success)}</strong></div>
               <div><small>{t("Успішність")}</small><strong>{results.length ? Math.round(success / results.length * 100) : 0}%</strong></div>
@@ -130,9 +131,10 @@ export function Quizzes({ data, bot, bots, setBot, change, setBlockArchive, noti
                   <td><Status value={result.success ? 'active' : 'paused'} label={result.success ? t("Успішно") : t("Помилка")} /></td>
                   <td>{result.score}%</td><td>{date(result.when)}</td><td><IconButton icon={ChevronRight} label={t("Деталі · ") + result.name} onClick={() => setDetail(result)} /></td></tr>)}
               </DataTable>
-            </>}
+            </>}</>}
           </section>
-          {tab === 'codes' && <CodeInventory key={block.id} data={data} bot={bot} scope={block.id} title={block.title} change={change} notify={notify} />}
+          {renderResults ? renderResults(block, archive)
+            : tab === 'codes' && <CodeInventory key={block.id} data={data} bot={bot} scope={block.id} title={block.title} change={change} notify={notify} />}
         </div>}
       </div>}
     {creating && <QuizDraftForm bot={bot} close={() => setCreating(false)} save={saveQuiz} notify={notify} />}

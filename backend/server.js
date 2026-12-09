@@ -23,7 +23,7 @@ const {
 } = require('./models');
 
 // Функция для вычисления эффективного времени подписки (копия из botProcess.js)
-const { effectiveTime: getEffectiveSubscriptionTime, PERIODS, safeError } = require('./loyaltyService');
+const { safeError } = require('./loyaltyService');
 const { service: loyaltyService } = require('./loyaltyRuntime');
 const { createLoyaltyJobs, registerLoyaltyJobRoutes } = require('./loyaltyJobs');
 const loyaltyJobs = createLoyaltyJobs({ ...require('./models'), service: loyaltyService });
@@ -1656,115 +1656,18 @@ app.post('/api/restore-bots', async (req, res) => {
   }
 });
 
-// Эндпоинт для экспорта статистики программы лояльности в CSV
+const { buildLoyaltyCsv } = require('./loyaltyExport');
 app.get('/api/export-loyalty-stats/:botId', async (req, res) => {
+  const { botId } = req.params;
   try {
-    const { botId } = req.params;
-    console.log(`[LOYALTY] Экспорт статистики программы лояльности для бота ${botId}`);
-    
-    // Получаем всех пользователей с их данными лояльности
-    const users = await User.find({ botId });
-    const loyaltyConfig = await LoyaltyConfig.findOne({ botId });
-    
-    // Получаем все активированные промокоды для пользователей
-    const activatedPromoCodes = await LoyaltyPromoCode.find({ 
-      botId, 
-      activated: true 
-    });
-    
-    // Создаем Map для быстрого поиска промокодов по userId и периоду
-    // Если у пользователя несколько промокодов за период, берем первый (самый ранний)
-    const promoCodesMap = new Map();
-    activatedPromoCodes
-      .sort((a, b) => (a.activatedAt || 0) - (b.activatedAt || 0)) // Сортируем по дате активации
-      .forEach(promoCode => {
-        const key = `${promoCode.activatedBy}_${promoCode.period}`;
-        // Сохраняем только первый промокод за период (если уже есть - не перезаписываем)
-        if (!promoCodesMap.has(key)) {
-          promoCodesMap.set(key, promoCode.code);
-        }
-      });
-    
-    // Формируем CSV данные
-    let csvContent = 'User ID,Username,First Name,Last Name,Subscribed At,First Subscribed At,Is Subscribed,1m Reward,1m PromoCode,24h Reward,24h PromoCode,7d Reward,7d PromoCode,30d Reward,30d PromoCode,90d Reward,90d PromoCode,180d Reward,180d PromoCode,360d Reward,360d PromoCode\n';
-    
-    users.forEach(user => {
-      
-      // Получаем промокоды для каждого периода
-      const getPromoCode = (period) => {
-        const key = `${user.userId}_${period}`;
-        return promoCodesMap.get(key) || '';
-      };
-      
-      const row = [
-        user.userId || '',
-        (user.username || '').replace(/,/g, ';'), // Заменяем запятые на точку с запятой
-        (user.firstName || '').replace(/,/g, ';'),
-        (user.lastName || '').replace(/,/g, ';'),
-        user.subscribedAt ? new Date(user.subscribedAt).toISOString() : '',
-        user.firstSubscribedAt ? new Date(user.firstSubscribedAt).toISOString() : '',
-        user.isSubscribed ? 'Да' : 'Нет',
-        Boolean(getPromoCode('1m')) ? 'Да' : 'Нет',
-        getPromoCode('1m'),
-        Boolean(getPromoCode('24h')) ? 'Да' : 'Нет',
-        getPromoCode('24h'),
-        Boolean(getPromoCode('7d')) ? 'Да' : 'Нет',
-        getPromoCode('7d'),
-        Boolean(getPromoCode('30d')) ? 'Да' : 'Нет',
-        getPromoCode('30d'),
-        Boolean(getPromoCode('90d')) ? 'Да' : 'Нет',
-        getPromoCode('90d'),
-        Boolean(getPromoCode('180d')) ? 'Да' : 'Нет',
-        getPromoCode('180d'),
-        Boolean(getPromoCode('360d')) ? 'Да' : 'Нет',
-        getPromoCode('360d')
-      ].join(',');
-      
-      csvContent += row + '\n';
-    });
-    
-    // Добавляем статистику по промокодам
-    csvContent += '\n\nПромокоды программы лояльности:\n';
-    csvContent += 'Period,Total Codes,Available Codes,Used Codes\n';
-    
-    const periods = ['1m', '24h', '7d', '30d', '90d', '180d', '360d'];
-    for (const period of periods) {
-      const promoCodes = await LoyaltyPromoCode.find({ botId, period });
-      const total = promoCodes.length;
-      const available = promoCodes.filter(p => !p.activated).length;
-      const used = promoCodes.filter(p => p.activated).length;
-      
-      csvContent += `${period},${total},${available},${used}\n`;
-    }
-    
-    // Добавляем информацию о конфигурации
-    if (loyaltyConfig) {
-      csvContent += '\n\nКонфигурация программы лояльности:\n';
-      csvContent += 'Period,Enabled,Message\n';
-      
-      periods.forEach(period => {
-        const config = loyaltyConfig.messages[period];
-        if (config) {
-          const message = (config.message || '').replace(/,/g, ';').replace(/\n/g, ' ');
-          csvContent += `${period},${config.enabled ? 'Да' : 'Нет'},"${message}"\n`;
-        }
-      });
-    }
-    
-    // Устанавливаем заголовки для скачивания файла
-    const filename = `loyalty-stats-${botId}-${new Date().toISOString().split('T')[0]}.csv`;
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    res.setHeader('Cache-Control', 'no-cache');
-    
-    // Отправляем CSV файл
-    res.send('\ufeff' + csvContent); // BOM для корректного отображения кириллицы в Excel
-    
-    console.log(`[LOYALTY] Статистика экспортирована: ${users.length} пользователей, ${activatedPromoCodes.length} назначенных ваучеров`);
-    
+    if (!await Bot.exists({ id: botId })) return res.status(404).json({ error: 'Бота не знайдено.' });
+    const csv = await buildLoyaltyCsv({ User, LoyaltyConfig, LoyaltyPromoCode }, botId);
+    res.set('Cache-Control', 'no-store');
+    res.attachment('loyalty-stats-' + encodeURIComponent(botId) + '.csv');
+    res.type('text/csv; charset=utf-8').send(csv);
   } catch (error) {
-    console.error('❌ Error exporting loyalty stats:', error);
-    res.status(500).json({ error: 'Failed to export loyalty statistics' });
+    console.error('Loyalty export failed:', error.name);
+    res.status(503).json({ error: 'Не вдалося створити звіт' });
   }
 });
 
@@ -2042,6 +1945,12 @@ async function updateBotConfiguration(req, res, changes) {
 
 const { createStudioRouter } = require('./studioRoutes');
 const { createStudioResults } = require('./studioResults');
+const { createStudioLoyaltyRouter } = require('./studioLoyalty');
+const { createAdminVoucherRouter } = require('./adminVoucherRoutes');
+const { createAdminReportRouter } = require('./adminReportRoutes');
+app.use('/api/studio/reports', createAdminReportRouter(require('./models')));
+app.use('/api/studio/loyalty', createStudioLoyaltyRouter({ Bot, LoyaltyConfig }));
+app.use('/api/studio/vouchers', createAdminVoucherRouter({ Bot, LoyaltyConfig, LoyaltyPromoCode, PromoCode }));
 app.get('/api/studio/bots/:id/results/:blockId', createStudioResults({ Bot, User, QuizStats, TriviaStats, PromoCode }));
 app.use('/api/studio', createStudioRouter({
   Bot,
@@ -2068,12 +1977,27 @@ app.put('/api/bots/:id', async (req, res) => {
   }
 });
 
+function botSettings(body) {
+  const { name, token, username } = body;
+  if (name !== undefined && (typeof name !== 'string' || !name.trim() || name.length > 70)) {
+    throw Object.assign(new Error('Вкажіть назву бота.'), { status: 400 });
+  }
+  if (token !== undefined && (typeof token !== 'string' || !token.trim() || token.length > 128)) {
+    throw Object.assign(new Error('Вкажіть токен Telegram.'), { status: 400 });
+  }
+  if (username !== undefined && (typeof username !== 'string' || !/^(?:[a-zA-Z0-9_]{3,48})?$/.test(username))) {
+    throw Object.assign(new Error('Укажіть Telegram-ім’я латиницею, від 3 символів.'), { status: 400 });
+  }
+  return Object.fromEntries(Object.entries({ name: name?.trim(), token: token?.trim(), username })
+    .filter(([, value]) => value !== undefined));
+}
+
 app.put('/api/bots/:id/settings', async (req, res) => {
   try {
-    const { name, token } = req.body;
-    const changes = Object.fromEntries(Object.entries({ name, token }).filter(([, value]) => value !== undefined));
-    await updateBotConfiguration(req, res, changes);
+    const changes = botSettings(req.body ?? {});
+    await updateBotConfiguration(req, res, { ...changes, updatedAt: new Date() });
   } catch (error) {
+    if (error.status === 400) return res.status(400).json({ error: error.message });
     res.status(500).json({ error: 'Failed to update bot settings' });
   }
 });
@@ -2232,11 +2156,15 @@ app.get('/api/bots/:id/status', async (req, res) => {
 // Создание нового бота
 app.post('/api/bots', async (req, res) => {
   try {
-    const { name, token } = req.body;
+    const { name, token, username } = botSettings(req.body ?? {});
+    if (!name || !token) return res.status(400).json({ error: 'Вкажіть назву бота й токен Telegram.' });
+    if (await Bot.exists({ token })) return res.status(409).json({ error: 'Цей токен уже використовується іншим ботом.' });
     const newBot = {
       id: Date.now().toString(),
       name,
       token,
+      username,
+      updatedAt: new Date(),
       isActive: false,
       editorState: {
         blocks: [
@@ -2276,8 +2204,9 @@ app.post('/api/bots', async (req, res) => {
     
     res.json({ id: newBot.id, name: newBot.name, isActive: newBot.isActive });
   } catch (error) {
-    console.error('Failed to create bot:', error);
-    res.status(500).json({ error: 'Failed to create bot', details: error.message });
+    if (error.status === 400) return res.status(400).json({ error: error.message });
+    console.error('Failed to create bot:', error.name);
+    res.status(500).json({ error: 'Failed to create bot' });
   }
 });
 
@@ -4353,16 +4282,52 @@ app.get('/api/bots/:id/full', async (req, res) => {
 });
 
 // ==================== API ENDPOINTS ДЛЯ РОЗЫГРЫШЕЙ ====================
+const { importGiveawayParticipants, weightedRandomSelect, removeUnavailableWinners, MAX_PARTICIPANTS } = require('./giveawayParticipants');
+const giveawayPublications = new Set();
+const giveawayKey = (botId, giveawayId) => JSON.stringify([botId, giveawayId]);
+
+app.use('/api/giveaways/:botId/:giveawayId', (req, res, next) => {
+  if (req.method !== 'GET' && giveawayPublications.has(giveawayKey(req.params.botId, req.params.giveawayId))) {
+    return res.status(409).json({ error: 'Giveaway publication is already in progress' });
+  }
+  next();
+});
 
 // Получение списка розыгрышей
 app.get('/api/giveaways/:botId', async (req, res) => {
   try {
     const { botId } = req.params;
-    const giveaways = await Giveaway.find({ botId }).sort({ createdAt: -1 }).lean();
+    const query = Giveaway.find({ botId }).sort({ createdAt: -1 }).maxTimeMS(5000);
+    if (req.query.summary === '1') query.select('botId name status createdAt updatedAt description');
+    const giveaways = await query.lean();
     res.json({ success: true, giveaways });
   } catch (error) {
     console.error('❌ Ошибка при получении розыгрышей:', error);
     res.status(500).json({ error: 'Failed to get giveaways', details: error.message });
+  }
+});
+
+app.get('/api/giveaways/:botId/:giveawayId', async (req, res) => {
+  const { botId, giveawayId } = req.params;
+  if (!mongoose.isObjectIdOrHexString(giveawayId)) return res.status(404).json({ error: 'Giveaway not found' });
+  try {
+    const giveaway = await Giveaway.findOne({ _id: giveawayId, botId }).maxTimeMS(5000).lean();
+    if (!giveaway) return res.status(404).json({ error: 'Giveaway not found' });
+    res.json({ success: true, giveaway });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to get giveaway' });
+  }
+});
+
+app.delete('/api/giveaways/:botId/:giveawayId', async (req, res) => {
+  const { botId, giveawayId } = req.params;
+  if (!mongoose.isObjectIdOrHexString(giveawayId)) return res.status(404).json({ error: 'Giveaway not found' });
+  try {
+    const result = await Giveaway.deleteOne({ _id: giveawayId, botId, status: 'draft', 'publicationResults.success': { $ne: true } });
+    if (!result.deletedCount) return res.status(409).json({ error: 'Only draft giveaways can be deleted' });
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to delete giveaway' });
   }
 });
 
@@ -4371,6 +4336,7 @@ app.post('/api/giveaways/:botId', async (req, res) => {
   try {
     const { botId } = req.params;
     const { name, prizes, description, selectedChannels, colorPalette } = req.body;
+    if (!await Bot.exists({ id: botId })) return res.status(404).json({ error: 'Bot not found' });
     
     // Конвертируем старый формат (place) в новый (placeStart/placeEnd) для обратной совместимости
     let prizesArray = prizes || [];
@@ -4429,11 +4395,15 @@ app.post('/api/giveaways/:botId', async (req, res) => {
 app.put('/api/giveaways/:botId/:giveawayId', async (req, res) => {
   try {
     const { botId, giveawayId } = req.params;
-    const { name, prizes, description, selectedChannels, colorPalette } = req.body;
+    const { name, prizes, description, selectedChannels, colorPalette, clearBackground } = req.body;
     
     const giveaway = await Giveaway.findOne({ _id: giveawayId, botId });
     if (!giveaway) {
       return res.status(404).json({ error: 'Giveaway not found' });
+    }
+    if (giveaway.status === 'completed' || (giveaway.publicationResults.some(result => result.success) &&
+        [name, prizes, description, colorPalette, clearBackground].some(value => value !== undefined))) {
+      return res.status(409).json({ error: 'Giveaway results have already been sent' });
     }
     
     const updateData = {
@@ -4444,6 +4414,7 @@ app.put('/api/giveaways/:botId/:giveawayId', async (req, res) => {
     if (description !== undefined) updateData.description = description;
     if (selectedChannels !== undefined) updateData.selectedChannels = selectedChannels;
     if (colorPalette !== undefined) updateData.colorPalette = colorPalette;
+    if (clearBackground === true) updateData.backgroundImage = null;
     
     // Обновляем призы
     if (prizes !== undefined) {
@@ -4501,7 +4472,7 @@ app.put('/api/giveaways/:botId/:giveawayId', async (req, res) => {
 });
 
 // Загрузка CSV файла с участниками для розыгрышей
-const giveawayUpload = multer({ storage: multer.memoryStorage() });
+const giveawayUpload = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: 4 * 1024 * 1024 } });
 
 // Загрузка фонового изображения для розыгрыша
 const giveawayImageUpload = multer({
@@ -4563,47 +4534,69 @@ app.post('/api/giveaways/:botId/:giveawayId/upload', giveawayUpload.single('file
       return res.status(400).json({ error: 'No file uploaded' });
     }
     
-    const giveaway = await Giveaway.findOne({ _id: giveawayId, botId });
+    const giveaway = await Giveaway.findOne({ _id: giveawayId, botId, status: 'draft', 'publicationResults.success': { $ne: true } });
     if (!giveaway) {
       return res.status(404).json({ error: 'Giveaway not found' });
     }
     
-    // Парсим CSV файл
-    const csvContent = req.file.buffer.toString('utf8');
-    const lines = csvContent.split('\n').filter(line => line.trim());
-    
-    const participants = [];
-    for (const line of lines) {
-      const parts = line.split(',').map(p => p.trim());
-      if (parts.length >= 3) {
-        const userId = parseInt(parts[0]);
-        const project = parts[1] || '';
-        const weight = parseFloat(parts[2]) || 1;
-        
-        if (!isNaN(userId)) {
-          // Получаем информацию о пользователе из базы
-          const user = await User.findOne({ botId, userId }).lean();
-          
-          participants.push({
-            userId,
-            username: user?.username || '',
-            firstName: user?.firstName || '',
-            lastName: user?.lastName || '',
-            project,
-            weight: Math.max(0, weight) // Вес должен быть >= 0
-          });
-        }
-      }
-    }
-    
-    // Обновляем розыгрыш
+    const participants = await importGiveawayParticipants(req.file.buffer.toString('utf8'), ids =>
+      User.find({ botId, userId: { $in: ids } }).select('userId username firstName lastName').maxTimeMS(10000).lean());
+    giveaway.updatedAt = new Date();
     giveaway.participants = participants;
+    removeUnavailableWinners(giveaway);
     await giveaway.save();
     
     res.json({ success: true, giveaway, participantsCount: participants.length });
   } catch (error) {
+    if (error instanceof RangeError) return res.status(400).json({ error: error.message });
     console.error('❌ Ошибка при загрузке CSV:', error);
     res.status(500).json({ error: 'Failed to upload CSV', details: error.message });
+  }
+});
+
+app.post('/api/giveaways/:botId/:giveawayId/participants/audience', async (req, res) => {
+  const { botId, giveawayId } = req.params;
+  try {
+    const giveaway = await Giveaway.findOne({ _id: giveawayId, botId, status: 'draft', 'publicationResults.success': { $ne: true } });
+    if (!giveaway) return res.status(404).json({ error: 'Giveaway not found' });
+    const users = await User.find({ botId }).select('userId username firstName lastName').limit(MAX_PARTICIPANTS + 1).maxTimeMS(10000).lean();
+    const participants = new Map(giveaway.participants.map(person => [person.userId, person]));
+    for (const { userId, username, firstName, lastName } of users) {
+      if (!participants.has(userId)) participants.set(userId, { userId, username, firstName, lastName, weight: 1 });
+    }
+    if (participants.size > MAX_PARTICIPANTS) return res.status(400).json({ error: 'Too many giveaway participants' });
+    giveaway.participants = [...participants.values()];
+    giveaway.updatedAt = new Date();
+    await giveaway.save();
+    res.json({ success: true, giveaway });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to update giveaway participants' });
+  }
+});
+
+app.patch('/api/giveaways/:botId/:giveawayId/participants/:userId', async (req, res) => {
+  const { botId, giveawayId } = req.params;
+  const userId = Number(req.params.userId);
+  const { weight, remove } = req.body;
+  if (!Number.isSafeInteger(userId) || userId <= 0 || (remove !== true &&
+      (typeof weight !== 'number' || !Number.isFinite(weight) || weight < 0 || weight > Number.MAX_SAFE_INTEGER))) {
+    return res.status(400).json({ error: 'Invalid giveaway participant' });
+  }
+  try {
+    const giveaway = await Giveaway.findOne({ _id: giveawayId, botId, status: 'draft', 'publicationResults.success': { $ne: true } });
+    const participant = giveaway?.participants.find(person => person.userId === userId);
+    if (!participant) return res.status(404).json({ error: 'Giveaway participant not found' });
+    if (remove === true) {
+      giveaway.participants = giveaway.participants.filter(person => person.userId !== userId);
+      removeUnavailableWinners(giveaway);
+    } else {
+      participant.weight = weight;
+    }
+    giveaway.updatedAt = new Date();
+    await giveaway.save();
+    res.json({ success: true, giveaway });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to update giveaway participants' });
   }
 });
 
@@ -4616,7 +4609,7 @@ app.post('/api/giveaways/:botId/:giveawayId/upload-background', giveawayImageUpl
       return res.status(400).json({ error: 'No image uploaded' });
     }
     
-    const giveaway = await Giveaway.findOne({ _id: giveawayId, botId });
+    const giveaway = await Giveaway.findOne({ _id: giveawayId, botId, status: 'draft', 'publicationResults.success': { $ne: true } });
     if (!giveaway) {
       // Удаляем загруженный файл, если розыгрыш не найден
       if (req.file.path) {
@@ -4682,7 +4675,7 @@ app.post('/api/giveaways/:botId/:giveawayId/prize/:prizeIndex/upload-image', pri
       return res.status(400).json({ error: 'No image uploaded' });
     }
     
-    const giveaway = await Giveaway.findOne({ _id: giveawayId, botId });
+    const giveaway = await Giveaway.findOne({ _id: giveawayId, botId, status: 'draft', 'publicationResults.success': { $ne: true } });
     if (!giveaway) {
       // Удаляем загруженный файл, если розыгрыш не найден
       if (req.file.path) {
@@ -4803,45 +4796,13 @@ app.post('/api/giveaways/:botId/:giveawayId/prize/:prizeIndex/upload-image', pri
   }
 });
 
-// Функция для случайного выбора с учетом весов
-function weightedRandomSelect(items, count) {
-  if (items.length === 0 || count === 0) return [];
-  if (count >= items.length) return [...items];
-  
-  // Вычисляем общий вес
-  const totalWeight = items.reduce((sum, item) => sum + (item.weight || 1), 0);
-  
-  const selected = [];
-  const available = [...items];
-  
-  for (let i = 0; i < count && available.length > 0; i++) {
-    // Генерируем случайное число от 0 до totalWeight
-    let random = Math.random() * totalWeight;
-    
-    // Находим элемент, соответствующий этому числу
-    let currentWeight = 0;
-    for (let j = 0; j < available.length; j++) {
-      currentWeight += available[j].weight || 1;
-      if (random <= currentWeight) {
-        selected.push(available[j]);
-        // Убираем выбранный элемент и обновляем totalWeight
-        totalWeight -= (available[j].weight || 1);
-        available.splice(j, 1);
-        break;
-      }
-    }
-  }
-  
-  return selected;
-}
-
 // Выбор случайных победителей
 app.post('/api/giveaways/:botId/:giveawayId/random-winners', async (req, res) => {
   try {
     const { botId, giveawayId } = req.params;
     const { prizes: requestedPrizes } = req.body;
     
-    const giveaway = await Giveaway.findOne({ _id: giveawayId, botId });
+    const giveaway = await Giveaway.findOne({ _id: giveawayId, botId, status: 'draft', 'publicationResults.success': { $ne: true } });
     if (!giveaway) {
       return res.status(404).json({ error: 'Giveaway not found' });
     }
@@ -4903,9 +4864,8 @@ app.post('/api/giveaways/:botId/:giveawayId/random-winners', async (req, res) =>
     });
     
     // Фильтруем участников, исключая уже выбранных
-    const availableParticipants = giveaway.participants.filter(
-      p => !alreadySelectedUserIds.has(String(p.userId))
-    );
+    const availableParticipants = [...new Map(giveaway.participants.map(person => [person.userId, person])).values()]
+      .filter(person => !alreadySelectedUserIds.has(String(person.userId)));
     
     if (availableParticipants.length < totalWinnersNeeded) {
       return res.status(400).json({ 
@@ -4972,8 +4932,12 @@ app.post('/api/giveaways/:botId/:giveawayId/random-winners', async (req, res) =>
 
 // Отправка результатов розыгрыша в каналы
 app.post('/api/giveaways/:botId/:giveawayId/publish', async (req, res) => {
+  const { botId, giveawayId } = req.params;
+  const lock = giveawayKey(botId, giveawayId);
+  if (giveawayPublications.has(lock)) return res.status(409).json({ error: 'Giveaway publication is already in progress' });
+  giveawayPublications.add(lock);
+  let renderDir;
   try {
-    const { botId, giveawayId } = req.params;
     const { description, selectedChannels } = req.body;
     
     const giveaway = await Giveaway.findOne({ _id: giveawayId, botId });
@@ -4981,9 +4945,16 @@ app.post('/api/giveaways/:botId/:giveawayId/publish', async (req, res) => {
       return res.status(404).json({ error: 'Giveaway not found' });
     }
     
-    if (!selectedChannels || selectedChannels.length === 0) {
-      return res.status(400).json({ error: 'No channels selected' });
+    if (giveaway.status === 'completed') {
+      return res.status(409).json({ error: 'Giveaway is already published' });
     }
+    if (!Array.isArray(selectedChannels) || !selectedChannels.length ||
+        selectedChannels.some(channel => typeof channel !== 'string' || !/^(?:@[a-z\d_]+|-\d+)$/i.test(channel))) {
+      return res.status(400).json({ error: 'Invalid giveaway channels' });
+    }
+    const destinations = [...new Set(selectedChannels)];
+    const deliveries = new Map(giveaway.publicationResults.map(result => [result.channelId, result.toObject()]));
+    const remaining = destinations.filter(channel => deliveries.get(channel)?.success !== true);
     
     // Проверяем наличие участников
     if (!giveaway.participants || giveaway.participants.length === 0) {
@@ -5112,7 +5083,11 @@ app.post('/api/giveaways/:botId/:giveawayId/publish', async (req, res) => {
         // Одно место - один победитель
         if (prize.winner && (prize.winner.userId || prize.winner.username)) {
           winnersWithPrizes.push({
-            ...prize.winner,
+            userId: prize.winner.userId,
+            username: prize.winner.username || '',
+            firstName: prize.winner.firstName || '',
+            lastName: prize.winner.lastName || '',
+            project: prize.winner.project || '',
             prizeName: prize.name,
             place: placeStart,
             placeStart,
@@ -5149,7 +5124,12 @@ app.post('/api/giveaways/:botId/:giveawayId/publish', async (req, res) => {
     console.log('🔍 [GIVEAWAY] Найдено победителей:', winnersWithPrizes.length);
     console.log('🔍 [GIVEAWAY] Победители:', JSON.stringify(winnersWithPrizes, null, 2));
     
-    if (winnersWithPrizes.length === 0) {
+    const prizeCount = giveaway.prizes.reduce((count, prize) => {
+      const start = prize.placeStart || prize.place || 1;
+      return count + (prize.placeEnd || start) - start + 1;
+    }, 0);
+    if (!prizeCount || winnersWithPrizes.length !== prizeCount ||
+        new Set(winnersWithPrizes.map(winner => winner.userId)).size !== prizeCount) {
       return res.status(400).json({ error: 'No winners selected. Please select winners first.' });
     }
     
@@ -5167,7 +5147,8 @@ app.post('/api/giveaways/:botId/:giveawayId/publish', async (req, res) => {
         fs.mkdirSync(uploadsDir, { recursive: true });
       }
       
-      videoPath = path.join(uploadsDir, `roulette_${giveawayId}_${Date.now()}.mp4`);
+      renderDir = await fsPromises.mkdtemp(path.join(uploadsDir, 'roulette_'));
+      videoPath = path.join(renderDir, 'results.mp4');
       console.log('🎬 Начинаем генерацию видео рулетки...');
       
       // Передаем всех участников для прокрутки и настройки цветов
@@ -5196,27 +5177,13 @@ app.post('/api/giveaways/:botId/:giveawayId/publish', async (req, res) => {
         signal: videoError.signal || 'N/A'
       });
       
-      // Очищаем временные файлы при ошибке
-      try {
-        if (videoPath && fs.existsSync(videoPath)) {
-          fs.unlinkSync(videoPath);
-        }
-        // Очищаем директорию кадров, если она существует
-        const framesDir = path.join(path.dirname(videoPath || ''), 'roulette_frames');
-        if (fs.existsSync(framesDir)) {
-          fs.rmSync(framesDir, { recursive: true, force: true });
-        }
-      } catch (cleanupError) {
-        console.error('⚠️ Ошибка очистки временных файлов:', cleanupError);
-      }
-      
       // Продолжаем без видео, отправляем только текст
       videoPath = null;
       console.log('⚠️ [GIVEAWAY] Продолжаем публикацию без видео (только текстовое сообщение)');
     }
     
     // Формируем сообщение с результатами
-    let message = description || '';
+    let message = [...deliveries.values()].some(result => result.success) ? giveaway.description : description || '';
     if (message) message += '\n\n';
     
     message += '🎉 **РЕЗУЛЬТАТЫ РОЗЫГРЫША** 🎉\n\n';
@@ -5393,7 +5360,7 @@ app.post('/api/giveaways/:botId/:giveawayId/publish', async (req, res) => {
     const FormData = require('form-data');
     const results = [];
     
-    for (const channelId of selectedChannels) {
+    for (const channelId of remaining) {
       try {
         // Если есть видео, отправляем его с подписью
         if (videoPath && fs.existsSync(videoPath)) {
@@ -5414,7 +5381,6 @@ app.post('/api/giveaways/:botId/:giveawayId/publish', async (req, res) => {
               protocol: parsedUrl.protocol
             }, (err, res) => {
               if (err) {
-                results.push({ channelId, success: false, error: err.message });
                 reject(err);
                 return;
               }
@@ -5428,11 +5394,9 @@ app.post('/api/giveaways/:botId/:giveawayId/publish', async (req, res) => {
                     results.push({ channelId, success: true, withVideo: true });
                     resolve();
                   } else {
-                    results.push({ channelId, success: false, error: result.description });
                     reject(new Error(result.description));
                   }
                 } else {
-                  results.push({ channelId, success: false, error: `HTTP ${res.statusCode}` });
                   reject(new Error(`HTTP ${res.statusCode}`));
                 }
               });
@@ -5470,17 +5434,14 @@ app.post('/api/giveaways/:botId/:giveawayId/publish', async (req, res) => {
                     results.push({ channelId, success: true, withVideo: false });
                     resolve();
                   } else {
-                    results.push({ channelId, success: false, error: result.description });
                     reject(new Error(result.description));
                   }
                 } else {
-                  results.push({ channelId, success: false, error: `HTTP ${res.statusCode}` });
                   reject(new Error(`HTTP ${res.statusCode}`));
                 }
               });
             });
             req.on('error', (err) => {
-              results.push({ channelId, success: false, error: err.message });
               reject(err);
             });
             req.write(postData);
@@ -5491,33 +5452,30 @@ app.post('/api/giveaways/:botId/:giveawayId/publish', async (req, res) => {
         console.error(`❌ Ошибка отправки в канал ${channelId}:`, error);
         results.push({ channelId, success: false, error: error.message });
       }
+      const result = results.at(-1);
+      deliveries.set(channelId, { channelId, success: result.success, withVideo: result.withVideo, when: new Date() });
+      await Giveaway.updateOne({ _id: giveawayId, botId }, { $set: { publicationResults: [...deliveries.values()] } });
     }
     
     const videoWasGenerated = videoPath !== null && fs.existsSync(videoPath);
     
-    // Удаляем временное видео после отправки
-    if (videoPath && fs.existsSync(videoPath)) {
-      try {
-        fs.unlinkSync(videoPath);
-        console.log('🗑️ Временное видео удалено');
-      } catch (deleteError) {
-        console.error('⚠️ Ошибка удаления временного видео:', deleteError);
-      }
-    }
-    
     // Обновляем статус розыгрыша
-    giveaway.status = 'completed';
+    giveaway.status = destinations.every(channel => deliveries.get(channel)?.success) ? 'completed' : 'draft';
+    giveaway.updatedAt = new Date();
     await giveaway.save();
     
     res.json({ 
       success: true, 
-      results,
-      sent: results.filter(r => r.success).length,
-      failed: results.filter(r => !r.success).length,
+      results: [...deliveries.values()],
+      sent: destinations.filter(channel => deliveries.get(channel)?.success).length,
+      failed: destinations.filter(channel => !deliveries.get(channel)?.success).length,
       videoGenerated: videoWasGenerated
     });
   } catch (error) {
     console.error('❌ Ошибка при отправке результатов:', error);
     res.status(500).json({ error: 'Failed to publish results', details: error.message });
+  } finally {
+    if (renderDir) await fsPromises.rm(renderDir, { recursive: true, force: true }).catch(() => {});
+    giveawayPublications.delete(lock);
   }
 });

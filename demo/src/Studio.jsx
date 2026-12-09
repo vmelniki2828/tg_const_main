@@ -1,58 +1,34 @@
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { ArrowLeft, CircleCheck, X } from 'lucide-react';
+import React, { useEffect, useMemo, useSyncExternalStore } from 'react';
 import Builder, { TestChat } from './Builder';
+import { Quizzes } from './Campaigns';
 import StudioResults from './StudioResults';
-import LanguageSelect from './LanguageSelect';
 import { WorkspaceStatus } from './WorkspaceScreens';
-import { Brand, Button, IconButton } from './ui';
+import { Button, Empty } from './ui';
 import { setBlocksArchived } from './campaign-archive.js';
 import { removeDraftBlocks } from './domain.js';
-import { getLanguage, subscribeLanguage, t } from './i18n.js';
+import { t } from './i18n.js';
 import { studioApi } from './studio-api.js';
 import { createRemoteWorkspace } from './workspace-store.js';
 
-function locationState() {
-  const [path, search = ''] = window.location.hash.slice(1).split('?', 2);
-  const [page, id] = path.split('/', 2);
-  return { page, id, params: new URLSearchParams(search) };
-}
+const previewHandlers = {
+  record: () => '', log: () => {},
+  rewards: () => t('Тестовий чат використовує демонстраційні винагороди.'),
+};
 
-function legacyHref(botId) {
-  return '/?' + new URLSearchParams({ bot: botId });
-}
-
-function StudioScreen({ title, busy, error, retry, children }) {
-  return <div className="login-page"><section className="panel login-panel" aria-busy={busy}>
-    <div className="login-heading"><Brand compact /><LanguageSelect /></div>
-    <h1>{t(title)}</h1>
-    {busy && <progress aria-label={t(title)} />}
-    {error && <p role="alert">{error}</p>}
-    {children}
-    {retry && <Button onClick={retry}>{t('Спробувати знову')}</Button>}
-    <a className="button secondary" href="/">{t('Повернутися до адмінки')}</a>
-  </section></div>;
-}
-
-function StudioBot({ id, bots, location }) {
+export default function Studio({ id, bots, location, setBot, notify, navigation, onStore, children }) {
   const store = useMemo(() => createRemoteWorkspace({ api: {
     load: signal => studioApi.load(id, signal),
     save: (changes, revision) => studioApi.save(id, changes.bots[0], revision),
   } }), [id]);
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const bot = snapshot.state?.bots[0];
-  const [message, notify] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
+    onStore(store);
     void store.load(controller.signal);
-    return () => controller.abort();
-  }, [store]);
-
-  useEffect(() => {
-    if (!message) return;
-    const timer = setTimeout(() => notify(''), 5500);
-    return () => clearTimeout(timer);
-  }, [message]);
+    return () => { controller.abort(); onStore(null); };
+  }, [store, onStore]);
 
   useEffect(() => {
     if (snapshot.save === 'saved' && !snapshot.committing) return;
@@ -68,10 +44,6 @@ function StudioBot({ id, bots, location }) {
       const next = updater(current);
       return next === current ? state : { ...state, bots: [next] };
     });
-  }
-
-  function update(botId, patch) {
-    return changeBot(botId, current => ({ ...current, ...(typeof patch === 'function' ? patch(current) : patch) }));
   }
 
   function archive(botId, blocks, archived) {
@@ -96,74 +68,38 @@ function StudioBot({ id, bots, location }) {
     }
   }
 
-  async function selectBot(botId) {
-    if (botId !== id && await store.settle()) window.location.hash = 'builder/' + botId;
-  }
-
   if (!bot || snapshot.phase !== 'ready') {
-    const busy = snapshot.phase !== 'load-error';
-    return <StudioScreen title={busy ? 'Завантажуємо конструктор…' : 'Не вдалося відкрити конструктор'}
-      busy={busy} error={typeof snapshot.requestError === 'string' ? snapshot.requestError : undefined}
-      retry={busy ? undefined : () => store.load()} />;
+    return snapshot.phase === 'load-error' ? <div className="panel panel-inset">
+      <p role="alert">{t(typeof snapshot.requestError === 'string' ? snapshot.requestError : 'Не вдалося відкрити конструктор')}</p>
+      <Button onClick={() => void store.load()}>{t('Спробувати знову')}</Button>
+    </div> : <p role="status">{t('Завантажуємо конструктор…')}</p>;
   }
 
-  const previewHandlers = { record: () => '', log: () => {}, rewards: () => t('Тестовий чат використовує демонстраційні винагороди.') };
-  if (location.page === 'results') {
-    const blockId = location.params.get('block') ?? '';
-    return <StudioResults key={blockId} botId={id} blockId={blockId} />;
-  }
-
+  let content;
   if (location.page === 'preview') {
-    const blocks = bot.published;
-    return <StudioScreen title={bot.name}>
-      {blocks.length > 0 && <TestChat bot={{ ...bot, blocks }} {...previewHandlers} start={location.params.get('start') ?? ''}
-        label={t('Опублікована версія')} close={() => { window.location.hash = 'builder/' + bot.id; }} />}
-    </StudioScreen>;
+    content = bot.published.length > 0
+      ? <TestChat bot={{ ...bot, blocks: bot.published }} {...previewHandlers} start={location.params.get('start') ?? ''}
+        label={t('Опублікована версія')} close={() => { window.location.hash = 'builder/' + encodeURIComponent(bot.id); }} />
+      : <Empty title={t('Сценарій недоступний')} />;
+  } else if (location.page === 'quizzes') {
+    content = <Quizzes data={{ ...snapshot.state, attempts: [] }} bot={bot} bots={bots} setBot={setBot} change={store.change}
+      setBlockArchive={archive} notify={notify} renderResults={block =>
+        <StudioResults key={block.id} botId={id} blockId={block.id} embedded />} />;
+  } else if (location.page === 'builder') {
+    content = <Builder key={location.params.get('block') ?? ''} bot={bot} bots={bots} setBot={setBot}
+      update={(botId, patch) => changeBot(botId, current => ({ ...current, ...(typeof patch === 'function' ? patch(current) : patch) }))}
+      publish={publish} setBlockArchive={archive} notify={notify} {...previewHandlers}
+      focusBlock={location.params.get('block')} deleteDraftBlocks={(botId, blocks, options) =>
+        changeBot(botId, current => removeDraftBlocks(current, blocks.map(block => block.id), options))}
+      resultsHref={block => '#results/' + encodeURIComponent(bot.id) + '?' + new URLSearchParams({ block: block.id })}
+      navigation={navigation} />;
+  } else {
+    content = children(bot);
   }
 
-  return <div className="studio-shell">
+  return <>
     <WorkspaceStatus snapshot={snapshot} store={store} />
     {snapshot.committing && <p className="studio-publication-status" role="status">{t('Публікуємо сценарій…')}</p>}
-    <main className="main editor-main" inert={snapshot.committing ? '' : undefined}>
-      <Builder key={location.params.get('block') || ''} bot={bot} bots={bots} setBot={selectBot} update={update}
-        publish={publish} setBlockArchive={archive} notify={notify} {...previewHandlers}
-        focusBlock={location.params.get('block')} deleteDraftBlocks={(botId, blocks, options) =>
-          changeBot(botId, current => removeDraftBlocks(current, blocks.map(block => block.id), options))}
-        resultsHref={block => '#results/' + bot.id + '?' + new URLSearchParams({ block: block.id })}
-        navigation={<><a className="icon-button" href={legacyHref(bot.id)} title={t('Повернутися до адмінки')}
-          aria-label={t('Повернутися до адмінки')}><ArrowLeft size={19} aria-hidden="true" /></a><LanguageSelect /></>} />
-    </main>
-    <div className="toast-region" role="status">{message && <div className="toast"><CircleCheck size={19} aria-hidden="true" />
-      <span>{t(message)}</span><IconButton icon={X} label={t('Приховати сповіщення')} onClick={() => notify('')} />
-    </div>}</div>
-  </div>;
-}
-
-export default function Studio() {
-  useSyncExternalStore(subscribeLanguage, getLanguage);
-  const [location, setLocation] = useState(locationState);
-  const [bots, setBots] = useState(null);
-  const [error, setError] = useState(null);
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    const update = () => setLocation(locationState());
-    window.addEventListener('hashchange', update);
-    return () => window.removeEventListener('hashchange', update);
-  }, []);
-  useEffect(() => {
-    const controller = new AbortController();
-    setError(null);
-    studioApi.list(controller.signal).then(setBots, failure => {
-      if (!controller.signal.aborted) setError(failure);
-    });
-    return () => controller.abort();
-  }, [attempt]);
-
-  if (error) return <StudioScreen title={error.status === 401 ? 'Увійдіть до адмінки' : 'Не вдалося відкрити конструктор'}
-    error={error.status === 401 ? undefined : error.message} retry={error.status === 401 ? undefined : () => setAttempt(value => value + 1)} />;
-  if (!bots) return <StudioScreen title="Завантажуємо конструктор…" busy />;
-  const id = location.id || bots[0]?.id;
-  if (!bots.some(bot => bot.id === id)) return <StudioScreen title="Бот недоступний" />;
-  return <StudioBot key={id} id={id} bots={bots} location={location} />;
+    <div className={location.page === 'builder' ? 'studio-canvas' : undefined} inert={snapshot.committing ? '' : undefined}>{content}</div>
+  </>;
 }

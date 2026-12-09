@@ -2,9 +2,11 @@ import { reachableScenario } from './flow-links.js';
 import { loyaltyPeriods, periodName } from './loyalty-periods.js';
 import { activeScenario, interactiveBlocks } from './campaign-archive.js';
 
-export function voucherPools(bot, config, codes) {
+export function voucherPools(bot, config, codes, totals) {
   const activeBot = bot.status === 'active';
-  const published = activeBot ? reachableScenario(activeScenario(bot.published, bot.archivedCampaigns), bot.handle) : [];
+  const published = activeBot
+    ? totals ? bot.published : reachableScenario(activeScenario(bot.published, bot.archivedCampaigns), bot.handle)
+    : [];
   const reachable = new Set(published.map(block => block.id));
   const stock = new Map();
   for (const code of codes) {
@@ -16,9 +18,14 @@ export function voucherPools(bot, config, codes) {
     interactiveBlocks(bot, kind).map(block => ({ id: block.id, kind, name: block.title, active: reachable.has(block.id) })));
   const rewards = loyaltyPeriods(config).map(rewardPeriod => ({
     id: rewardPeriod.id, kind: 'loyalty', name: periodName(rewardPeriod), rewardPeriod,
-    active: activeBot && Boolean(config.enabled && rewardPeriod.enabled),
+    active: activeBot && Boolean(config?.enabled && rewardPeriod.enabled),
   }));
-  return [...blocks, ...rewards].map(pool => ({ available: 0, used: 0, ...stock.get(pool.id), ...pool }));
+  const interactiveTotals = new Map(totals?.interactive.map(row => [row.id, row]));
+  const loyaltyTotals = new Map(totals?.loyalty.map(row => [row.id, row]));
+  return [...blocks, ...rewards].map(pool => {
+    const counts = totals ? (pool.kind === 'loyalty' ? loyaltyTotals : interactiveTotals).get(pool.id) : stock.get(pool.id);
+    return { available: 0, used: 0, ...counts, ...pool };
+  });
 }
 
 export function vouchersHref(botId, kind, scope) {

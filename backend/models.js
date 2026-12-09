@@ -1,14 +1,17 @@
 const mongoose = require('mongoose');
+const { isLoyaltyPeriod } = require('./loyaltyPeriods');
 
 const BotSchema = new mongoose.Schema({
   id: { type: String, required: true, unique: true },
   name: String,
+  username: String,
   token: String,
   isActive: Boolean,
   editorState: Object,
   studioDraft: Object,
   studioRevision: Number,
   studioVersions: { type: [mongoose.Schema.Types.Mixed], default: undefined },
+  updatedAt: Date,
   createdAt: { type: Date, default: Date.now }
 });
 
@@ -33,6 +36,7 @@ const UserSchema = new mongoose.Schema({
   pausedTime: { type: Number, default: 0 }, // Время на паузе в миллисекундах
   // Поля для программы лояльности
   loyaltyStartedAt: Date, // Время начала участия в программе лояльности
+  customLoyaltyRewards: { type: Map, of: Boolean },
   loyaltyRewards: {
     '1m': { type: Boolean, default: false },
     '24h': { type: Boolean, default: false },
@@ -111,6 +115,7 @@ const LoyaltySchema = new mongoose.Schema({
   botId: { type: String, required: true },
   userId: { type: Number, required: true },
   identityKey: String,
+  customRewards: { type: Map, of: Boolean },
   rewards: {
     '1m': { type: Boolean, default: false },
     '24h': { type: Boolean, default: false },
@@ -126,9 +131,18 @@ LoyaltySchema.index({ botId: 1, userId: 1 }, { unique: true });
 LoyaltySchema.index({ identityKey: 1 }, { unique: true, sparse: true });
 
 // Схема для конфигурации программы лояльности
+const loyaltyPeriodSettingsSchema = new mongoose.Schema({
+  name: String,
+  duration: { amount: Number, unit: String },
+  enabled: Boolean,
+  message: String
+}, { _id: false });
+
 const LoyaltyConfigSchema = new mongoose.Schema({
   botId: { type: String, required: true, unique: true },
   isEnabled: { type: Boolean, default: false },
+  autoCheck: { type: Boolean, default: true },
+  periodSettings: { type: Map, of: loyaltyPeriodSettingsSchema },
   // Настройки канала для проверки подписки
   channelSettings: {
     isRequired: { type: Boolean, default: false }, // Требуется ли подписка на канал
@@ -174,7 +188,7 @@ const LoyaltyConfigSchema = new mongoose.Schema({
 // Схема для промокодов программы лояльности
 const LoyaltyPromoCodeSchema = new mongoose.Schema({
   botId: { type: String, required: true },
-  period: { type: String, required: true, enum: ['1m', '24h', '7d', '30d', '90d', '180d', '360d'] },
+  period: { type: String, required: true, validate: isLoyaltyPeriod },
   code: { type: String, required: true },
   activated: { type: Boolean, default: false },
   activatedBy: Number,
@@ -331,6 +345,13 @@ const GiveawaySchema = new mongoose.Schema({
   description: { type: String, default: '' }, // Текст про розыгрыш
   status: { type: String, enum: ['draft', 'completed'], default: 'draft' },
   selectedChannels: [{ type: String }], // ID каналов для отправки результатов
+  publicationResults: [{
+    _id: false,
+    channelId: String,
+    success: Boolean,
+    withVideo: Boolean,
+    when: Date,
+  }],
   backgroundImage: { type: String, default: null }, // Путь к фоновому изображению
   colorPalette: {
     backgroundColor: { type: String, default: '#1a1a2e' }, // Основной цвет фона

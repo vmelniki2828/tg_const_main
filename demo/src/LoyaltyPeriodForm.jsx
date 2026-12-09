@@ -8,19 +8,22 @@ const units = { minute: 'Хвилини', hour: 'Години', day: 'Дні' };
 export default function LoyaltyPeriodForm({ period, close, save }) {
   const [unit, setUnit] = useState(period?.duration.unit ?? 'day');
   const [error, setError] = useState(null);
+  const [saving, setSaving] = useState(false);
   const alert = useRef(null);
   const title = t(period ? 'Налаштувати період' : 'Додати період');
   useEffect(() => { if (error) alert.current?.focus(); }, [error]);
 
-  function submit(event) {
+  async function submit(event) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    setSaving(true);
     try {
-      save({
+      await save({
         name: form.get('name'), amount: Number(form.get('amount')), unit,
         enabled: form.has('enabled'), message: form.get('message'),
       });
     } catch (failure) { setError(failure); }
+    finally { setSaving(false); }
   }
 
   return <Modal title={title} close={close}>
@@ -41,12 +44,12 @@ export default function LoyaltyPeriodForm({ period, close, save }) {
           </Field>
         </div>
         <label className="toggle"><input type="checkbox" name="enabled" defaultChecked={period?.enabled ?? false} />{t('Видавати винагороду')}</label>
-        <Field label={t('Повідомлення про винагороду')}><textarea name="message" rows={3} defaultValue={period?.message ?? ''} /></Field>
+        <Field label={t('Повідомлення про винагороду')}><textarea name="message" rows={3} maxLength={2000} defaultValue={period?.message ?? ''} /></Field>
         {error && <p className="error" role="alert" tabIndex={-1} ref={alert}>{errorText(error)}</p>}
       </div>
       <div className="dialog-actions">
         <Button onClick={close}>{t('Скасувати')}</Button>
-        <Button type="submit" variant="primary">{t(period ? 'Зберегти' : 'Додати період')}</Button>
+        <Button type="submit" variant="primary" disabled={saving}>{t(period ? 'Зберегти' : 'Додати період')}</Button>
       </div>
     </form>
   </Modal>;

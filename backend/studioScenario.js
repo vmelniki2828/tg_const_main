@@ -181,6 +181,7 @@ function metadata(doc) {
     name: doc.name || doc.id,
     handle: String(doc.username || doc.botUsername || doc.handle || '').replace(/^@/, ''),
     status: doc.isActive ? 'active' : hasPublished ? 'paused' : 'draft',
+    ...(doc.updatedAt && { updated: doc.updatedAt }),
   };
 }
 

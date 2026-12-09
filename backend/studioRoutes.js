@@ -3,7 +3,7 @@ const { lstat } = require('node:fs/promises');
 const path = require('node:path');
 const { metadata, studioBot, readDraft, toEditorState, storedVersions, studioError, preserveLegacyDirectLinks } = require('./studioScenario');
 
-const botFields = 'id name username botUsername handle isActive createdAt editorState studioDraft studioRevision studioVersions';
+const botFields = 'id name username botUsername handle isActive createdAt updatedAt editorState studioDraft studioRevision studioVersions';
 
 function studioRevision(doc) {
   return doc.studioRevision ?? 0;
@@ -83,7 +83,7 @@ function createStudioRouter({ Bot, reloadBot, uploadsDir }) {
   router.get('/bots', route(async (req, res) => {
     const docs = await Bot.aggregate([
       { $sort: { _id: 1 } },
-      { $project: { id: 1, name: 1, username: 1, botUsername: 1, handle: 1, isActive: 1,
+      { $project: { id: 1, name: 1, username: 1, botUsername: 1, handle: 1, isActive: 1, updatedAt: 1,
         hasPublished: { $cond: [{ $isArray: '$editorState.blocks' }, { $gt: [{ $size: '$editorState.blocks' }, 0] }, false] } } },
     ]);
     res.json({ bots: docs.map(metadata) });
@@ -111,6 +111,7 @@ function createStudioRouter({ Bot, reloadBot, uploadsDir }) {
       editorState: toEditorState(published, doc.editorState, plan.revision, legacyDirectIds),
       studioDraft: { blocks: bot.blocks, archivedCampaigns: bot.archivedCampaigns },
       studioVersions: storedVersions(versions),
+      updatedAt: new Date(),
     });
     const restartPending = Boolean(saved.isActive && reloadBot);
     if (restartPending) queueReload(saved.id);

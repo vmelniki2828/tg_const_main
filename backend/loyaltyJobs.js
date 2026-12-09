@@ -1,4 +1,5 @@
-const { PERIODS, safeError } = require('./loyaltyService');
+const { safeError } = require('./loyaltyService');
+const { isLoyaltyPeriod, loyaltyPeriods } = require('./loyaltyPeriods');
 
 function createLoyaltyJobs({ User, Bot, LoyaltyConfig, LoyaltyCheckJob, service, schedule = setImmediate }) {
   async function recover() {
@@ -76,13 +77,16 @@ function createLoyaltyJobs({ User, Bot, LoyaltyConfig, LoyaltyCheckJob, service,
   }
 
   async function start(botId, period) {
-    if (period && !PERIODS[period]) throw Object.assign(new Error('Неизвестный период'), { status: 400 });
+    if (period && !isLoyaltyPeriod(period)) throw Object.assign(new Error('Неизвестный период'), { status: 400 });
     await LoyaltyCheckJob.init();
-    const existing = await LoyaltyCheckJob.findOne({ botId, status: 'running' }).lean();
-    if (existing) return existing;
     const [bot, config] = await Promise.all([Bot.findOne({ id: botId }).lean(), LoyaltyConfig.findOne({ botId }).lean()]);
     if (!bot) throw Object.assign(new Error('Бот не найден'), { status: 404 });
     if (!config?.isEnabled) throw Object.assign(new Error('Программа лояльности отключена'), { status: 400 });
+    if (period && !loyaltyPeriods(config).some(option => option.id === period)) {
+      throw Object.assign(new Error('Неизвестный период'), { status: 400 });
+    }
+    const existing = await LoyaltyCheckJob.findOne({ botId, status: 'running' }).lean();
+    if (existing) return existing;
     const last = await User.findOne({ botId }).sort({ _id: -1 }).select('_id').lean();
     const total = last ? await User.countDocuments({ botId, _id: { $lte: last._id } }) : 0;
     let job;

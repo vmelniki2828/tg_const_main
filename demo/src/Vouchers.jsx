@@ -1,11 +1,13 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { ArrowLeft, Plus } from 'lucide-react';
 import CodeInventory from './CodeInventory';
 import { number } from './data';
 import { t } from './i18n.js';
 import { matchesSearch } from './list-search.js';
-import { BotSelect, DataTable, Empty, Field, PageHeader, PanelHeader, SearchField } from './ui';
+import { BotSelect, Button, DataTable, Empty, Field, PageHeader, PanelHeader, SearchField } from './ui';
 import { voucherPools, vouchersHref } from './voucher-pools.js';
+import { useLiveResource } from './live-resource.js';
+import { voucherApi } from './voucher-api.js';
 
 const labels = { quiz: 'Квіз', trivia: 'Вікторина', loyalty: 'Лояльність' };
 
@@ -20,13 +22,26 @@ function PoolTable({ label, pools, botId }) {
   </DataTable>;
 }
 
-export default function Vouchers({ data, bot, query, change, notify }) {
+export default function Vouchers(props) {
+  if (props.live && props.bot) return <LiveVouchers {...props} />;
+  return <VoucherPage {...props} />;
+}
+
+function LiveVouchers({ bot, ...props }) {
+  const load = useCallback(signal => voucherApi.overview(bot.id, signal), [bot.id, props.query]);
+  const { data, error, reload } = useLiveResource(load);
+  return <VoucherPage {...props} bot={bot} overview={{ data, error, reload }} />;
+}
+
+function VoucherPage({ data, bot, query, change, notify, overview }) {
   const [filter, setFilter] = useState('');
   const [search, setSearch] = useState('');
   const params = new URLSearchParams(query);
   const kind = params.get('kind');
   const scope = params.get('scope');
-  const pools = bot ? voucherPools(bot, data.loyalty[bot.id], data.codes) : [];
+  const stock = overview?.data;
+  const pools = bot && (!overview || stock) ? voucherPools(bot,
+    stock?.config ?? data.loyalty?.[bot.id], data.codes ?? [], stock) : [];
   const pool = scope && pools.find(item => item.kind === kind && item.id === scope);
   const visible = pools.filter(item => (!filter || item.kind === filter) && matchesSearch(search, item.name));
   const active = visible.filter(item => item.active);
@@ -40,12 +55,17 @@ export default function Vouchers({ data, bot, query, change, notify }) {
     <PageHeader title={t('Ваучери')} description={t('Кожен квіз, вікторина й період лояльності мають свій запас кодів.')}>
       {bot && <BotSelect bots={data.bots} value={bot.id} onChange={selectBot} />}
     </PageHeader>
-    {!bot ? <Empty title={t('Спочатку створіть бота')} /> : pool ? <div className="stack">
+    {!bot ? <Empty title={t('Спочатку створіть бота')} />
+      : overview?.error ? <section className="panel panel-inset" role="alert">
+        <p>{t(overview.error.message)}</p><Button onClick={overview.reload}>{t('Спробувати знову')}</Button>
+      </section>
+      : overview && !stock ? <p role="status">{t('Завантажуємо…')}</p>
+      : pool ? <div className="stack">
       <div className="row-actions">
         <a className="button secondary" href={vouchersHref(bot.id)}><ArrowLeft size={16} aria-hidden="true" />{t('Усі запаси')}</a>
       </div>
       <CodeInventory key={pool.kind + '/' + pool.id} data={data} bot={bot} scope={pool.id}
-        title={pool.name} rewardPeriod={pool.rewardPeriod} change={change} notify={notify} />
+        title={pool.name} rewardPeriod={pool.rewardPeriod} kind={pool.kind} live={Boolean(overview)} change={change} notify={notify} />
     </div> : <div className="stack">
       <section className="panel">
         <PanelHeader title={t('Активні запаси')} />

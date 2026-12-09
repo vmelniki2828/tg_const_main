@@ -6,6 +6,8 @@ const models = require('../models');
 const { createLoyaltyService, effectiveTime, normalizeChannel } = require('../loyaltyService');
 const { createLoyaltyJobs, registerLoyaltyJobRoutes } = require('../loyaltyJobs');
 const { createLoyaltySweep } = require('../loyaltySweep');
+const { createStudioLoyaltyRouter } = require('../studioLoyalty');
+const { buildLoyaltyCsv } = require('../loyaltyExport');
 const { claimQuizPromoCode } = require('../quizPromoCodes');
 const { User, Bot, Loyalty, LoyaltyConfig, LoyaltyPromoCode, LoyaltyCheckJob, PromoCode } = models;
 const now = Date.UTC(2026, 9, 30);
@@ -73,6 +75,56 @@ test('eligible boundary assigns exactly one voucher and persists both flag colle
   assert.equal((await User.findOne({ userId: 1 })).loyaltyRewards['1m'], true);
   assert.equal((await Loyalty.findOne({ userId: 1 })).rewards['1m'], true);
   assert.equal((await check(u)).alreadyIssued, 1);
+});
+
+test('Studio configures a custom period without replacing legacy settings, then issues and reports its voucher', async t => {
+  const express = require('express');
+  await Bot.create({ id: 'b', name: 'Fixture' });
+  await user(1, { loyaltyStartedAt: new Date(now - 120000), firstName: '=fixture' });
+  await LoyaltyConfig.create({ botId: 'b', ...config });
+  const callbacks = [];
+  const jobs = createLoyaltyJobs({ ...models, service, schedule: task => callbacks.push(task) });
+  const app = express();
+  app.use(express.json());
+  app.use('/loyalty', createStudioLoyaltyRouter(models));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const path = 'http://127.0.0.1:' + server.address().port + '/loyalty/b';
+  const send = (url, method, body) => fetch(path + url, {
+    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  });
+  const values = { name: 'First reward', amount: 2, unit: 'minute', enabled: true, message: 'Redeem in the app' };
+  const added = await send('/periods', 'POST', values);
+  assert.equal(added.status, 201);
+  const { periodId } = await added.json();
+  const saved = await send('', 'PUT', { enabled: true, auto: false, requires: false,
+    channel: '', channelTitle: '', channelUsername: '', missing: '' });
+  assert.equal(saved.status, 200);
+  assert.equal((await saved.json()).config.rewards['1m'].enabled, true);
+  await stock(2, periodId);
+
+  const sweep = createLoyaltySweep({ ...models, service, botId: 'b', publish: progress => {
+    assert.equal(progress.status, 'disabled');
+  } });
+  await sweep.runBatch();
+  assert.equal(await LoyaltyPromoCode.countDocuments({ activated: true }), 0);
+  await jobs.start('b', periodId);
+  await callbacks[0]();
+  assert.equal((await jobs.latest('b')).issued, 1);
+  assert.equal((await User.findOne({ botId: 'b' }).lean()).customLoyaltyRewards[periodId], true);
+  assert.equal((await Loyalty.findOne({ botId: 'b' }).lean()).customRewards[periodId], true);
+  const renamed = await send('/periods/' + periodId, 'PUT', { ...values, name: 'Updated reward' });
+  assert.equal(renamed.status, 200);
+  const current = await LoyaltyConfig.findOne({ botId: 'b' }).lean();
+  assert.equal((await service.checkUser('b', await User.findOne({ botId: 'b' }).lean(), current, periodId)).alreadyIssued, 1);
+  assert.equal(await LoyaltyPromoCode.countDocuments({ activated: true, period: periodId }), 1);
+  assert.equal(await LoyaltyPromoCode.countDocuments({ activated: true, period: '1m' }), 0);
+  const csv = await buildLoyaltyCsv(models, 'b');
+  assert(csv.includes(periodId + ' PromoCode'));
+  assert(csv.includes('"' + periodId + '-0"'));
+  assert(csv.includes('"\'=fixture"'));
+  assert(csv.includes('"Updated reward"'));
 });
 test('empty stock does not mark a reward; later refill recovers stale true flags', async () => {
   const u = await user(1, { loyaltyRewards: { '1m': true } });

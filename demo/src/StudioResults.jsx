@@ -5,7 +5,7 @@ import { t } from './i18n.js';
 import { studioApi } from './studio-api';
 import { Button, DataTable, PageHeader, Status } from './ui';
 
-export default function StudioResults({ botId, blockId }) {
+export default function StudioResults({ botId, blockId, embedded = false }) {
   const [page, setPage] = useState(1);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
@@ -33,9 +33,9 @@ export default function StudioResults({ botId, blockId }) {
   }
 
   const back = '#builder/' + botId + '?' + new URLSearchParams({ block: blockId });
-  return <main className="main">
-    <PageHeader title={result?.title || t('Результати та ваучери')}>
-      <a className="button secondary" href={back}><ArrowLeft size={17} aria-hidden="true" />{t('Відкрити конструктор')}</a>
+  return <>
+    <PageHeader title={embedded ? t('Спроби') : result?.title || t('Результати та ваучери')}>
+      {!embedded && <a className="button secondary" href={back}><ArrowLeft size={17} aria-hidden="true" />{t('Відкрити конструктор')}</a>}
       <Button icon={Download} disabled={!result?.rows.length} onClick={exportPage}>{t('Експорт сторінки')}</Button>
     </PageHeader>
     {exportError && <p role="alert">{exportError}</p>}
@@ -62,5 +62,5 @@ export default function StudioResults({ botId, blockId }) {
           <Button disabled={page * result.pageSize >= result.attempts} onClick={() => setPage(value => value + 1)}>{t('Наступна')}</Button>
         </div>}
       </section>}
-  </main>;
+  </>;
 }

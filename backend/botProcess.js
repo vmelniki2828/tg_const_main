@@ -360,6 +360,7 @@ const MAX_SESSION_INTERVAL = 5 * 60 * 1000; // 5 минут
 
 // Функция для получения эффективного времени подписки (с учетом пауз) - ГЛОБАЛЬНАЯ
 const { effectiveTime: getEffectiveSubscriptionTime, normalizeChannel, isMember } = require('./loyaltyService');
+const { loyaltyPeriods } = require('./loyaltyPeriods');
 const { service: loyaltyService, telegramClient } = require('./loyaltyRuntime');
 
 // Кэш для проверки подписки на канал (избегаем повторных API-вызовов)
@@ -698,323 +699,59 @@ function setupBotHandlers(bot, blocks, connections, studio) {
       }
 
       await giveMissedLoyaltyPromoCodes(userId);
-      let loyalty = await Loyalty.findOne({ botId, userId });
-      if (!loyalty) {
-        // Создаем запись лояльности, если её нет (атомарно, чтобы избежать дубликатов)
-        const existingLoyalty = await Loyalty.findOne({ botId, userId });
-        if (!existingLoyalty) {
-          // Создаем новую запись только если её действительно нет
-        const newLoyalty = new Loyalty({
-          botId,
-          userId,
-          rewards: {
-            '1m': false,
-            '24h': false,
-            '7d': false,
-            '30d': false,
-            '90d': false,
-            '180d': false,
-            '360d': false
-          }
-        });
-          try {
-        await newLoyalty.save();
-        console.log(`🎁 Создана запись лояльности для пользователя ${userId}`);
-            loyalty = newLoyalty;
-        
-        // АВТОМАТИЧЕСКИ ВЫДАЕМ ВСЕ ПРОПУЩЕННЫЕ ПРОМОКОДЫ
-        console.log(`🎁 [AUTO_REWARD] Автоматически выдаем пропущенные промокоды пользователю ${userId}`);
-        await giveMissedLoyaltyPromoCodes(userId, newLoyalty);
-          } catch (saveError) {
-            // Если запись уже существует (race condition), просто получаем её
-            if (saveError.code === 11000 || saveError.message.includes('duplicate')) {
-              console.log(`ℹ️ Запись лояльности для пользователя ${userId} уже существует (race condition)`);
-              loyalty = await Loyalty.findOne({ botId, userId });
-            } else {
-              throw saveError;
-            }
-          }
-        } else {
-          loyalty = existingLoyalty;
-        }
-        
-        // Используем новую запись
-        const effectiveTime = getEffectiveSubscriptionTime(user);
-        const totalDays = Math.floor(effectiveTime / (1000 * 60 * 60 * 24));
-        const totalHours = Math.floor(effectiveTime / (1000 * 60 * 60));
-        const totalMinutes = Math.floor(effectiveTime / (1000 * 60));
-
-        let message = '🎁 СИСТЕМА ЛОЯЛЬНОСТИ\n\n';
-        message += `📅 Вы с нами: ${totalDays} дней, ${totalHours % 24} часов, ${totalMinutes % 60} минут\n\n`;
-        
-        // Показываем статус подписки
-        if (user.isSubscribed) {
-          message += `🟢 Статус: Подписан\n\n`;
-        } else {
-          message += `🔴 Статус: Отписан (время на паузе)\n\n`;
-        }
-
-        // Проверяем доступные периоды
-        const enabledPeriods = [];
-        const periods = [
-          { key: '1m', name: '1 минута', minutes: 1 },
-          { key: '24h', name: '24 часа', hours: 24 },
-          { key: '7d', name: '7 дней', days: 7 },
-          { key: '30d', name: '30 дней', days: 30 },
-          { key: '90d', name: '90 дней', days: 90 },
-          { key: '180d', name: '180 дней', days: 180 },
-          { key: '360d', name: '360 дней', days: 360 }
-        ];
-
-        for (const period of periods) {
-          const config = loyaltyConfig.messages[period.key];
-          if (config && config.enabled) {
-            enabledPeriods.push(period);
-          }
-        }
-
-        if (enabledPeriods.length === 0) {
-          message += '❌ Программа лояльности не настроена';
-          return message;
-        }
-
-        // Проверяем текущее время в минутах
-        const currentMinutes = Math.floor(effectiveTime / (1000 * 60));
-
-        // Получаем все активированные промокоды пользователя для проверки
-        const userPromoCodesNew = await LoyaltyPromoCode.find({
-          botId,
-          activatedBy: userId,
-          activated: true
-        }).lean();
-        
-        // Создаем Set для быстрой проверки периодов с выданными промокодами
-        const rewardedPeriodsNew = new Set();
-        userPromoCodesNew.forEach(promo => {
-          if (promo.period) {
-            rewardedPeriodsNew.add(promo.period);
-          }
-        });
-
-        // Ищем следующий доступный бонус
-        let nextBonus = null;
-        let allRewarded = true;
-
-        for (const period of enabledPeriods) {
-          const periodMinutes = period.minutes || (period.hours * 60) || (period.days * 24 * 60);
-          
-          // Проверяем и флаг в newLoyalty.rewards, и наличие активированного промокода
-          const isRewarded = rewardedPeriodsNew.has(period.key);
-          
-          if (!isRewarded) {
-            allRewarded = false;
-            if (currentMinutes >= periodMinutes) {
-              // Бонус доступен сейчас
-              message += `🎁 Следующий бонус: ${period.name} - ДОСТУПЕН СЕЙЧАС!\n\n`;
-              message += '💡 Награда придет автоматически!';
-              return message;
-            } else if (!nextBonus) {
-              nextBonus = { ...period, minutes: periodMinutes };
-            }
-          }
-        }
-
-        if (allRewarded) {
-          message += '🎉 Поздравляем! Вы получили все доступные награды!\n\n';
-          message += '💡 Следите за обновлениями программы лояльности!';
-        } else if (nextBonus) {
-          const remainingMinutes = nextBonus.minutes - currentMinutes;
-          const remainingDays = Math.floor(remainingMinutes / (24 * 60));
-          const remainingHours = Math.floor((remainingMinutes % (24 * 60)) / 60);
-          const remainingMins = remainingMinutes % 60;
-          
-          message += `⏳ До следующего бонуса: ${nextBonus.name}\n\n`;
-          
-          if (remainingDays > 0) {
-            message += `📅 Осталось: ${remainingDays} дней, ${remainingHours} часов, ${remainingMins} минут`;
-          } else if (remainingHours > 0) {
-            message += `⏰ Осталось: ${remainingHours} часов, ${remainingMins} минут`;
-          } else {
-            message += `⏰ Осталось: ${remainingMins} минут`;
-          }
-          
-          message += '\n\n💡 Награда придет автоматически!';
-        }
-
-        // Добавляем список выданных промокодов для новой записи (уже загружены выше)
-        // Сортируем по дате активации (новые первыми)
-        const userPromoCodes = userPromoCodesNew.sort((a, b) => {
-          const dateA = a.activatedAt ? new Date(a.activatedAt).getTime() : 0;
-          const dateB = b.activatedAt ? new Date(b.activatedAt).getTime() : 0;
-          return dateB - dateA; // Сортируем по убыванию (новые первыми)
-        });
-
-        if (userPromoCodes.length > 0) {
-          message += '\n\n🎫 **ВАШИ ПОЛУЧЕННЫЕ ПРОМОКОДЫ:**\n\n';
-          
-          const periodLabels = {
-            '1m': '1 минута',
-            '24h': '24 часа',
-            '7d': '7 дней',
-            '30d': '30 дней',
-            '90d': '90 дней',
-            '180d': '180 дней',
-            '360d': '360 дней'
-          };
-
-          userPromoCodes.forEach((promoCode, index) => {
-            const periodLabel = periodLabels[promoCode.period] || promoCode.period;
-            const activatedDate = new Date(promoCode.activatedAt).toLocaleDateString('ru-RU');
-            message += `${index + 1}. ⏰ **${periodLabel}**\n`;
-            message += `   🎫 Промокод: \`${promoCode.code}\`\n`;
-            message += `   📅 Получен: ${activatedDate}\n\n`;
-          });
-          
-          message += '💡 Используйте эти промокоды для получения бонусов!';
-        } else {
-          message += '\n\n🎫 **ВАШИ ПРОМОКОДЫ:**\n\n';
-          message += '📭 Пока у вас нет полученных промокодов\n';
-          message += '💡 Продолжайте участвовать в программе лояльности!';
-        }
-
-        return message;
+      const identityKey = JSON.stringify([botId, userId]);
+      try {
+        await Loyalty.updateOne({ botId, userId }, { $setOnInsert: { botId, userId, identityKey } }, { upsert: true });
+      } catch (error) {
+        if (error.code !== 11000) throw error;
       }
 
-      // Используем эффективное время подписки (с учетом пауз)
-      const effectiveTime = getEffectiveSubscriptionTime(user);
-      const totalDays = Math.floor(effectiveTime / (1000 * 60 * 60 * 24));
-      const totalHours = Math.floor(effectiveTime / (1000 * 60 * 60));
-      const totalMinutes = Math.floor(effectiveTime / (1000 * 60));
-
-      let message = '🎁 СИСТЕМА ЛОЯЛЬНОСТИ\n\n';
-      message += `📅 Вы с нами: ${totalDays} дней, ${totalHours % 24} часов, ${totalMinutes % 60} минут\n\n`;
-      
-      // Показываем статус подписки
-      if (user.isSubscribed) {
-        message += `🟢 Статус: Подписан\n\n`;
-      } else {
-        message += `🔴 Статус: Отписан (время на паузе)\n\n`;
-      }
-
-      // Периоды лояльности (отсортированы по времени)
-      const periods = [
-        { key: '1m', name: '1 минута', minutes: 1 },
-        { key: '24h', name: '24 часа', minutes: 24 * 60 },
-        { key: '7d', name: '7 дней', minutes: 7 * 24 * 60 },
-        { key: '30d', name: '30 дней', minutes: 30 * 24 * 60 },
-        { key: '90d', name: '90 дней', minutes: 90 * 24 * 60 },
-        { key: '180d', name: '180 дней', minutes: 180 * 24 * 60 },
-        { key: '360d', name: '360 дней', minutes: 360 * 24 * 60 }
+      const elapsed = getEffectiveSubscriptionTime(user);
+      const currentMinutes = Math.floor(elapsed / 60_000);
+      const totalDays = Math.floor(currentMinutes / 1440);
+      const hours = Math.floor((currentMinutes % 1440) / 60);
+      const minutes = currentMinutes % 60;
+      const status = user.isSubscribed ? '🟢 Подписан' : '🔴 Отписан (время на паузе)';
+      const message = [
+        '🎁 СИСТЕМА ЛОЯЛЬНОСТИ',
+        `📅 Вы с нами: ${totalDays} дней, ${hours} часов, ${minutes} минут`,
+        `Статус: ${status}`
       ];
 
-      // Фильтруем только включенные периоды
-      const enabledPeriods = periods.filter(period => loyaltyConfig.messages[period.key]?.enabled);
-      
-      if (enabledPeriods.length === 0) {
-        message += '❌ Программа лояльности не настроена';
-        return message;
-      }
+      const vouchers = await LoyaltyPromoCode.find({ botId, activatedBy: userId, activated: true })
+        .sort({ activatedAt: -1, _id: -1 }).lean();
+      const periods = loyaltyPeriods(loyaltyConfig);
+      const awarded = new Set(vouchers.map(voucher => voucher.period));
+      const enabled = periods.filter(period => period.enabled);
+      const next = enabled.find(period => !awarded.has(period.id));
+      const periodLabel = period => period.name || new Intl.NumberFormat('ru-RU', {
+        style: 'unit', unit: period.duration.unit, unitDisplay: 'long'
+      }).format(period.duration.amount);
 
-      const currentMinutes = Math.floor(effectiveTime / (1000 * 60));
-      
-      // Находим следующий доступный бонус
-      let nextBonus = null;
-      let allRewarded = true;
-      
-      // Получаем все активированные промокоды пользователя для проверки
-      const userPromoCodes = await LoyaltyPromoCode.find({
-        botId,
-        activatedBy: userId,
-        activated: true
-      }).lean();
-      
-      // Создаем Set для быстрой проверки периодов с выданными промокодами
-      const rewardedPeriods = new Set();
-      userPromoCodes.forEach(promo => {
-        if (promo.period) {
-          rewardedPeriods.add(promo.period);
-        }
-      });
-      
-      for (const period of enabledPeriods) {
-        // Проверяем и флаг в loyalty.rewards, и наличие активированного промокода
-        const isRewarded = rewardedPeriods.has(period.key);
-        
-        if (!isRewarded) {
-          allRewarded = false;
-          if (currentMinutes >= period.minutes) {
-            // Бонус доступен сейчас
-            message += `🎁 Следующий бонус: ${period.name} - ДОСТУПЕН СЕЙЧАС!\n\n`;
-            message += '💡 Награда придет автоматически!';
-            return message;
-          } else {
-            // Бонус еще не доступен
-            if (!nextBonus || period.minutes < nextBonus.minutes) {
-              nextBonus = period;
-            }
-          }
-        }
-      }
-
-      if (allRewarded) {
-        message += '🎉 Поздравляем! Вы получили все доступные награды!\n\n';
-        message += '💡 Следите за обновлениями программы лояльности!';
-      } else if (nextBonus) {
-        const remainingMinutes = nextBonus.minutes - currentMinutes;
-        const remainingDays = Math.floor(remainingMinutes / (24 * 60));
-        const remainingHours = Math.floor((remainingMinutes % (24 * 60)) / 60);
-        const remainingMins = remainingMinutes % 60;
-        
-        message += `⏳ До следующего бонуса: ${nextBonus.name}\n\n`;
-        
-        if (remainingDays > 0) {
-          message += `📅 Осталось: ${remainingDays} дней, ${remainingHours} часов, ${remainingMins} минут`;
-        } else if (remainingHours > 0) {
-          message += `⏰ Осталось: ${remainingHours} часов, ${remainingMins} минут`;
-        } else {
-          message += `⏰ Осталось: ${remainingMins} минут`;
-        }
-        
-        message += '\n\n💡 Награда придет автоматически!';
-      }
-
-      // Добавляем список выданных промокодов (уже загружены выше для проверки периодов)
-      // Сортируем по дате активации (новые первыми)
-      userPromoCodes.sort((a, b) => {
-        const dateA = a.activatedAt ? new Date(a.activatedAt).getTime() : 0;
-        const dateB = b.activatedAt ? new Date(b.activatedAt).getTime() : 0;
-        return dateB - dateA; // Сортируем по убыванию (новые первыми)
-      });
-
-      if (userPromoCodes.length > 0) {
-        message += '\n\n🎫 **ВАШИ ПОЛУЧЕННЫЕ ПРОМОКОДЫ:**\n\n';
-        
-        const periodLabels = {
-          '1m': '1 минута',
-          '24h': '24 часа',
-          '7d': '7 дней',
-          '30d': '30 дней',
-          '90d': '90 дней',
-          '180d': '180 дней',
-          '360d': '360 дней'
-        };
-
-        userPromoCodes.forEach((promoCode, index) => {
-          const periodLabel = periodLabels[promoCode.period] || promoCode.period;
-          const activatedDate = new Date(promoCode.activatedAt).toLocaleDateString('ru-RU');
-          message += `${index + 1}. ⏰ **${periodLabel}**\n`;
-          message += `   🎫 Промокод: \`${promoCode.code}\`\n`;
-          message += `   📅 Получен: ${activatedDate}\n\n`;
-        });
-        
-        message += '💡 Используйте эти промокоды для получения бонусов!';
+      if (!enabled.length) {
+        message.push('❌ Программа лояльности не настроена');
+      } else if (!next) {
+        message.push('🎉 Поздравляем! Вы получили все доступные награды!');
       } else {
-        message += '\n\n🎫 **ВАШИ ПРОМОКОДЫ:**\n\n';
-        message += '📭 Пока у вас нет полученных промокодов\n';
-        message += '💡 Продолжайте участвовать в программе лояльности!';
+        const remaining = Math.ceil((next.threshold - elapsed) / 60_000);
+        message.push(remaining > 0
+          ? `⏳ До следующего бонуса: ${periodLabel(next)}\n📅 Осталось: ${Math.floor(remaining / 1440)} дней, ${Math.floor((remaining % 1440) / 60)} часов, ${remaining % 60} минут`
+          : `🎁 Следующий бонус: ${periodLabel(next)} — доступен сейчас!`);
       }
 
-      return message;
+      const byId = new Map(periods.map(period => [period.id, period]));
+      if (vouchers.length) {
+        const issued = vouchers.map((voucher, index) => {
+          const period = byId.get(voucher.period);
+          const date = voucher.activatedAt ? new Date(voucher.activatedAt).toLocaleDateString('ru-RU') : '';
+          return [`${index + 1}. ${period ? periodLabel(period) : voucher.period}`, period?.message,
+            `🎫 Промокод: ${voucher.code}`, date && `📅 Получен: ${date}`].filter(Boolean).join('\n');
+        });
+        message.push(['🎫 ВАШИ ПОЛУЧЕННЫЕ ПРОМОКОДЫ', ...issued].join('\n\n'));
+      } else {
+        message.push('📭 Пока у вас нет полученных промокодов');
+      }
+      return message.join('\n\n');
     } catch (error) {
       console.error('❌ Ошибка при получении информации о лояльности:', error);
       return '❌ Ошибка при получении информации о лояльности';
@@ -1832,7 +1569,7 @@ function setupBotHandlers(bot, blocks, connections, studio) {
         
         try {
           const loyaltyInfo = await getLoyaltyInfo(userId);
-          await ctx.reply(loyaltyInfo, { parse_mode: 'Markdown' });
+          await sendMediaMessage(ctx, loyaltyInfo, []);
           
           // Возвращаемся к главному блоку
                 const startBlock = dialogMap.get('start');

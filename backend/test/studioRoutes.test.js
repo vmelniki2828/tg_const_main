@@ -8,12 +8,15 @@ const express = require('express');
 const session = require('express-session');
 const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
-const { Bot, User, QuizStats, TriviaStats, PromoCode } = require('../models');
+const models = require('../models');
+const { Bot, User, QuizStats, TriviaStats, PromoCode, DailyUserActivity, LoyaltyPromoCode, UserNavigationPath } = models;
 const { AdminAccount } = require('../adminModels');
 const { hashPassword } = require('../adminPasswords');
 const { createAdminAuth } = require('../adminAuth');
 const { createStudioRouter } = require('../studioRoutes');
 const { createStudioResults } = require('../studioResults');
+const { createAdminReportRouter } = require('../adminReportRoutes');
+const { createAdminVoucherRouter } = require('../adminVoucherRoutes');
 
 const origin = 'http://localhost:3000';
 const password = 'studio-local-test-password';
@@ -39,6 +42,7 @@ before(async () => {
   mongo = await MongoMemoryServer.create({ binary: { version: '7.0.14' } });
   await mongoose.connect(mongo.getUri());
   await Promise.all([Bot.init(), AdminAccount.init()]);
+  await PromoCode.collection.createIndex({ code: 1 }, { unique: true });
   await AdminAccount.create({ login: 'operator', name: 'Operator', role: 'admin',
     passwordHash: await hashPassword(password) });
   uploadsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'brandbot-studio-'));
@@ -47,6 +51,8 @@ before(async () => {
   createAdminAuth({ AdminAccount, store: new session.MemoryStore(), secret: 'studio-test-only-session-secret-long-enough',
     allowedOrigins: [origin], secureCookies: false }).install(app);
   app.use(express.json());
+  app.use('/api/studio/reports', createAdminReportRouter(models));
+  app.use('/api/studio/vouchers', createAdminVoucherRouter(models));
   app.get('/api/studio/bots/:id/results/:blockId', createStudioResults({ Bot, User, QuizStats, TriviaStats, PromoCode }));
   app.use('/api/studio', createStudioRouter({ Bot, uploadsDir, reloadBot: id => restarts.push(id) }));
   server = app.listen(0, '127.0.0.1');
@@ -86,6 +92,79 @@ async function login() {
   assert.equal(result.status, 200);
   return { cookie: result.cookie, csrf: result.data.csrfToken };
 }
+
+test('live voucher top-ups are additive and pool deletion preserves issued codes and other campaigns', async () => {
+  const overview = '/api/studio/vouchers/bot';
+  const quiz = overview + '/quiz/42';
+  const loyalty = overview + '/loyalty/7d';
+  assert.equal((await request(overview)).status, 401);
+  const auth = await login();
+  await PromoCode.create([
+    { botId: 'bot', quizId: '42', code: 'OLD-AVAILABLE' },
+    { botId: 'bot', quizId: '42', code: 'ISSUED', activated: true },
+    { botId: 'other-bot', quizId: '42', code: 'OTHER-ENTRY' },
+  ]);
+  const importResult = await request(quiz, { auth, method: 'POST', body: { codes: ['NEW+C', 'OTHER-ENTRY', 'ISSUED', 'NEW+C'] } });
+  assert.equal(importResult.status, 200, JSON.stringify(importResult.data));
+  assert.deepEqual(importResult.data, { added: 1, skipped: 2 });
+  const [availability, filtered, wrongPool] = await Promise.all([
+    request(overview, { auth }),
+    request(quiz + '?search=%2B&status=available', { auth }),
+    request(overview + '/trivia/42', { auth }),
+  ]);
+  assert.deepEqual(availability.data.interactive, [{ id: '42', available: 2, used: 1 }]);
+  assert.equal(filtered.data.total, 1);
+  assert.equal(filtered.data.rows[0].code, 'NEW+C');
+  assert.equal(wrongPool.status, 404);
+  const spreadsheet = await fetch(base + quiz + '/export', { headers: { Cookie: auth.cookie } });
+  assert.equal(spreadsheet.status, 200);
+  const workbook = new (require('exceljs').Workbook)();
+  await workbook.xlsx.load(Buffer.from(await spreadsheet.arrayBuffer()));
+  assert.deepEqual(workbook.worksheets[0].getColumn(1).values.slice(2), ['OLD-AVAILABLE', 'ISSUED', 'NEW+C']);
+  assert.equal((await request(loyalty, { auth, method: 'POST', body: { codes: ['LOYALTY-VOUCHER'] } })).data.added, 1);
+  assert.equal((await request(quiz, { auth, method: 'DELETE' })).data.deleted, 2);
+  assert.equal((await request(quiz + '?status=used', { auth })).data.rows[0].code, 'ISSUED');
+  assert.equal(await PromoCode.countDocuments({ botId: 'other-bot' }), 1);
+  await Promise.all([PromoCode.deleteMany({}), LoyaltyPromoCode.deleteMany({})]);
+});
+
+test('live reports scope dates, source filters, subscribers and activity paths to the requested bot', async () => {
+  const stamp = new Date('2026-01-05T00:00:00.000Z');
+  const range = '?start=2026-01-05&end=2026-01-05';
+  const report = '/api/studio/reports/bot/';
+  const auth = await login();
+  await Promise.all([
+    User.create([
+      { botId: 'bot', userId: 80, firstName: 'Ada', lastName: 'G.', firstSource: 'from-link', firstSourceDate: stamp, isSubscribed: true },
+      { botId: 'bot', userId: 81, firstName: 'Other', firstSourceDate: stamp, isSubscribed: false },
+      { botId: 'other-bot', userId: 80, firstSourceDate: stamp },
+    ]),
+    DailyUserActivity.create([
+      { botId: 'bot', date: stamp, userId: 80 }, { botId: 'bot', date: stamp, userId: 81 },
+      { botId: 'other-bot', date: stamp, userId: 80 },
+    ]),
+    UserNavigationPath.create({ botId: 'bot', userId: 80, blockId: '42', blockName: 'Quiz',
+      timestamp: stamp, action: 'enter', sessionId: 'session' }),
+    PromoCode.create({ botId: 'bot', code: 'REPORT-CODE', quizId: '42', activated: true, activatedBy: 80, activatedAt: stamp }),
+  ]);
+  assert.equal((await request(report + 'activity?start=2026-02-30&end=2026-03-01', { auth })).status, 400);
+  const [summary, daily, subscribers, sources, people, path] = await Promise.all([
+    request('/api/studio/reports/overview' + range, { auth }),
+    request(report + 'activity' + range, { auth }),
+    request(report + 'activity' + range + '&members=1', { auth }),
+    request(report + 'sources' + range + '&members=1', { auth }),
+    request(report + 'users' + range + '&source=from-link&search=Ada+G.', { auth }),
+    request(report + 'paths/80' + range, { auth }),
+  ]);
+  assert.equal(summary.data.active, 3);
+  assert.equal(daily.data.active, 2);
+  assert.equal(subscribers.data.active, 1);
+  assert.deepEqual(sources.data.sources, [{ source: 'from-link', count: 1, active: 1, sessions: 1, quizzes: 0, codes: 1 }]);
+  assert.equal(people.data.total, 1);
+  assert.equal(people.data.users[0].name, 'Ada G.');
+  assert.equal(path.data.events[0].block, 'Quiz');
+  await Promise.all([User.deleteMany({}), DailyUserActivity.deleteMany({}), UserNavigationPath.deleteMany({}), PromoCode.deleteMany({})]);
+});
 
 test('Studio uses the actual admin session and CSRF middleware without exposing the token', async () => {
   assert.equal((await request('/api/studio/bots')).status, 401);

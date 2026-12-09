@@ -1,5 +1,6 @@
 import english from './locales/en.js';
 import russian from './locales/ru.js';
+import { en as adminEnglish, ru as adminRussian } from './locales/live-admin.js';
 
 const preferenceKey = 'brandbot.interface-language';
 const cookiePrefix = preferenceKey + '=';
@@ -7,8 +8,8 @@ const preferenceMaxAge = 365 * 24 * 60 * 60;
 
 export const languages = {
   uk: { name: 'Українська', locale: 'uk-UA', messages: {} },
-  en: { name: 'English', locale: 'en-US', messages: english },
-  ru: { name: 'Русский', locale: 'ru-RU', messages: russian },
+  en: { name: 'English', locale: 'en-US', messages: { ...english, ...adminEnglish } },
+  ru: { name: 'Русский', locale: 'ru-RU', messages: { ...russian, ...adminRussian } },
 };
 
 function languageCookie() {

@@ -11,7 +11,12 @@ function createLoyaltySweep({ User, LoyaltyConfig, service, botId, publish, batc
     running = true;
     try {
       const config = await LoyaltyConfig.findOne({ botId }).lean();
-      if (!config?.isEnabled) { progress.status = 'disabled'; return; }
+      if (!config?.isEnabled || config.autoCheck === false) {
+        cursor = undefined;
+        upperId = undefined;
+        progress = { checked: 0, total: 0, status: 'disabled', errors: 0 };
+        return;
+      }
       const filter = { botId, isSubscribed: true, loyaltyStartedAt: { $ne: null } };
       if (!cursor) {
         const last = await User.findOne(filter).sort({ _id: -1 }).select('_id').lean();

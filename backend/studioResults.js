@@ -3,7 +3,7 @@ const MAX_QUERY_MS = 5000;
 
 function findInteractiveBlock(bot, id) {
   const archived = bot.studioDraft?.archivedCampaigns;
-  return (archived && Object.hasOwn(archived, id) ? archived[id].block : undefined) ??
+  return (archived && Object.hasOwn(archived, id) ? archived[id]?.block : undefined) ??
     bot.studioDraft?.blocks?.find(block => block.id === id) ??
     bot.editorState?.blocks?.find(block => String(block.id) === id);
 }
@@ -56,4 +56,4 @@ function createStudioResults({ Bot, User, QuizStats, TriviaStats, PromoCode }) {
   };
 }
 
-module.exports = { createStudioResults };
+module.exports = { createStudioResults, findInteractiveBlock };
