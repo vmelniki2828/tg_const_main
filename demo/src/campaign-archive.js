@@ -13,14 +13,18 @@ export function interactiveBlocks(bot, type) {
   return [...new Map(blocks.map(block => [block.id, block])).values()];
 }
 
-export function setCampaignArchived(bot, id, archived, now) {
+export function canArchiveBlock(block) {
+  return Boolean(block && block.type !== 'start');
+}
+
+export function setBlockArchived(bot, id, archived, now) {
   const entry = archivedCampaign(bot, id);
   if (Boolean(entry) === archived) return bot;
 
   const draft = bot.blocks.find(block => block.id === id);
   if (archived) {
     const block = draft ?? bot.published.find(block => block.id === id);
-    if (!['quiz', 'trivia'].includes(block?.type)) return bot;
+    if (!canArchiveBlock(block)) return bot;
     const snapshot = { when: new Date(now).toISOString(), block: structuredClone(block) };
     return { ...bot, archivedCampaigns: { ...bot.archivedCampaigns, [id]: snapshot } };
   }

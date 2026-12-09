@@ -154,7 +154,6 @@ export default function KeyboardFields({ block, blocks, bot, update }) {
   }
 
   return <>
-    <div className="inspector-section"><h3>{t('Кнопки та переходи')}</h3></div>
     <div className="keyboard-editor-actions">
       <Button icon={Plus} onClick={() => add('inline')}>{t('Додати Inline')}</Button>
       <Button icon={Plus} onClick={() => add('reply')}>{t('Додати Reply')}</Button>

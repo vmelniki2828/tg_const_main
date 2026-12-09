@@ -7,7 +7,7 @@ import { BotSelect, Button, DataTable, Empty, Field, IconButton, PageHeader, Pan
 import AttemptDetails from './AttemptDetails';
 import CodeInventory, { downloadReport } from './CodeInventory';
 import { vouchersHref } from './voucher-pools.js';
-import { archivedCampaign, interactiveBlocks, setCampaignArchived } from './campaign-archive.js';
+import { archivedCampaign, interactiveBlocks } from './campaign-archive.js';
 import QuizDraftForm from './QuizDraftForm';
 import LoyaltyPeriodForm from './LoyaltyPeriodForm';
 import { formatPeriodDuration, loyaltyPeriods, periodName, saveLoyaltyPeriod } from './loyalty-periods.js';
@@ -16,7 +16,7 @@ import { messagePlainText } from './message-format.js';
 import { createQuizDraft } from './quiz-draft.js';
 import { archiveHref } from './workspace-api';
 
-export function Quizzes({ data, bot, bots, setBot, change, notify }) {
+export function Quizzes({ data, bot, bots, setBot, change, setBlockArchive, notify }) {
   const [type, setType] = useState('quiz');
   const [view, setView] = useState('current');
   const [selected, setSelected] = useState('');
@@ -59,19 +59,10 @@ export function Quizzes({ data, bot, bots, setBot, change, notify }) {
     notify('Чернетку квізу створено');
   }
   function changeArchive() {
-    const now = Date.now();
-    const message = archive ? 'Повернено з архіву' : 'Перенесено в архів';
-    const changed = change(state => {
-      const current = state.bots.find(item => item.id === bot.id);
-      if (!current) return state;
-      const next = setCampaignArchived(current, block.id, !archive, now);
-      return next === current ? state : { ...state, bots: state.bots.map(item => item === current ? next : item) };
-    }, t(message) + ' · ' + block.title);
-    if (!changed) return;
+    if (!setBlockArchive(bot.id, block, !archive)) return;
     setView(archive ? 'current' : 'archive');
     setSelected(block.id);
     setBlockQuery('');
-    notify(message);
   }
   const results = block ? data.attempts.filter(attempt => attempt.botId === bot.id && attempt.blockId === block.id) : [];
   const success = results.filter(result => result.success).length;

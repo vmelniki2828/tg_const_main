@@ -15,7 +15,7 @@ import Vouchers from './Vouchers';
 import { BotForm, Bots, initials, Login, Settings as WorkspaceSettings, Team } from './Management';
 import { BotMark, Brand, Button, Confirm, Empty, IconButton, Modal } from './ui';
 import { advanceJobs, chatRewards, logChat, migrateDemo, publishScenario, recordAttempt } from './domain';
-import { activeScenario } from './campaign-archive.js';
+import { activeScenario, setBlockArchived } from './campaign-archive.js';
 import { clearAssets, readProfile, saveProfile } from './local-store';
 import { copiedWorkspace } from './workspace-mode';
 import { createBrowserWorkspace, createRemoteWorkspace } from './workspace-store';
@@ -169,6 +169,18 @@ function App({ store, snapshot }) {
   function updateBot(id, patch, event) {
     change(state => ({ ...state, bots: state.bots.map(item => item.id === id ? { ...item, ...patch, updated: day(0) } : item) }), event);
   }
+  function setBlockArchive(id, block, archived) {
+    const now = Date.now();
+    const message = archived ? 'Перенесено в архів' : 'Повернено з архіву';
+    const changed = change(state => {
+      const current = state.bots.find(item => item.id === id);
+      if (!current) return state;
+      const next = setBlockArchived(current, block.id, archived, now);
+      return next === current ? state : { ...state, bots: state.bots.map(item => item === current ? next : item) };
+    }, t(message) + ' · ' + block.title);
+    if (changed) notify(message);
+    return changed;
+  }
   function switchProfile(id) {
     setActorId(id);
     if (!id) setOverlay(null);
@@ -285,9 +297,11 @@ function App({ store, snapshot }) {
         {page === 'overview' && <Dashboard data={data} period={period} setPeriod={setPeriod} newBot={() => setFormBot(null)} openBot={openBot} onActions={setActionBot} notify={notify} />}
         {page === 'bots' && <Bots data={data} newBot={() => setFormBot(null)} openBot={openBot} onActions={setActionBot} />}
         {page === 'builder' && <Builder key={JSON.stringify([bot?.id, focusBlock])} focusBlock={focusBlock} bot={bot} bots={data.bots} setBot={selectBot} update={updateBot} publish={savePublication} notify={notify} record={record} log={log} rewards={rewards}
+          setBlockArchive={setBlockArchive}
           navigation={<IconButton icon={Menu} label={t("Відкрити навігацію")} aria-controls="primary-sidebar" aria-expanded={menu}
             ref={navToggle} onClick={() => setMenu(true)} />} />}
-        {page === 'quizzes' && <Quizzes key={bot?.id} data={data} bot={bot} bots={data.bots} setBot={selectBot} change={change} notify={notify} />}
+        {page === 'quizzes' && <Quizzes key={bot?.id} data={data} bot={bot} bots={data.bots} setBot={selectBot} change={change}
+          setBlockArchive={setBlockArchive} notify={notify} />}
         {page === 'loyalty' && <Loyalty key={bot?.id} data={data} bot={bot} bots={data.bots} setBot={selectBot} change={change} notify={notify} />}
         {page === 'giveaways' && <Giveaways data={data} bots={data.bots} selectedBot={bot?.id} change={change} notify={notify} />}
         {page === 'vouchers' && <Vouchers key={bot?.id} data={data} bot={bot} query={location.query} change={change} notify={notify} />}

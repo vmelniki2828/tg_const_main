@@ -1,11 +1,12 @@
 import { t } from './i18n.js';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Copy, History, Keyboard, Play, Rocket, RotateCcw, Send, Trash2, X } from 'lucide-react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Archive, ArrowRight, Copy, History, Keyboard, Play, Rocket, RotateCcw, Send, Trash2, X } from 'lucide-react';
 import { blockTypes, date, newBlock, sources, uid } from './data';
 import { loyaltyTarget, startTarget } from './domain';
 import { Attachment, MediaField } from './Media';
 import { BotSelect, Button, Confirm, Empty, Field, IconButton, Modal, PageHeader, Status } from './ui';
 import FlowCanvas, { blockIcons } from './FlowCanvas';
+import BlockArchive from './BlockArchive';
 import QuestionFields from './QuestionFields';
 import MessageField, { RenderMessage } from './MessageField';
 import KeyboardFields, { ScenarioTargetOptions } from './KeyboardFields';
@@ -15,29 +16,42 @@ import { messagePlainText } from './message-format.js';
 import { arrangeBlocks, suggestCompactLayout } from './arrange-flow';
 import { attachmentsOf as attachments } from './flow-content';
 import { moveNode } from './flow-geometry';
-import { activeScenario } from './campaign-archive.js';
+import { activeScenario, canArchiveBlock } from './campaign-archive.js';
 
 const loyaltyBlock = { id: loyaltyTarget, type: 'message', title: 'Винагороди за лояльність', questions: [], buttons: [] };
 
-function BlockInspector({ block, blocks, bot, update, remove, notify, close }) {
+function InspectorSection({ title, tone, children }) {
+  const heading = useId();
+  return <section className="inspector-section" data-tone={tone} aria-labelledby={heading}>
+    <h3 id={heading}>{t(title)}</h3>
+    <div className="inspector-section-fields">{children}</div>
+  </section>;
+}
+
+function BlockInspector({ block, blocks, bot, update, archive, remove, notify, close }) {
   return <>
     <div className="inspector-heading">
       <div>{block && <span className="eyebrow">{t(blockTypes[block.type])}</span>}<h2>{t("Редагування блоку")}</h2></div>
       <div className="row-actions">
+        {canArchiveBlock(block) && <IconButton icon={Archive} label={t('Архівувати блок')} onClick={archive} />}
         {block && block.type !== 'start' && <IconButton icon={Trash2} label={t("Видалити блок")} onClick={remove} />}
         <IconButton icon={X} label={t("Закрити редактор блоку")} onClick={close} />
       </div>
     </div>
     {!block ? <Empty title={t("Оберіть блок")} description={t("Натисніть блок на полотні, щоб редагувати його.")} /> : <div className="inspector-body">
-      <Field label={t("Назва блоку")}><input value={block.title} onChange={e => update({ title: e.target.value })} /></Field>
-      <MessageField label={t('Повідомлення')} rows={4} value={block.text} formatted={block.textFormatted}
-        help={t('Посилання у тексті має формат [назва](https://example.com).')}
-        onChange={(text, textFormatted) => update({ text, textFormatted })} />
-      <MediaField value={attachments(block)} onChange={assets => update({ assets })} notify={notify} />
-      {block.type !== 'start' && <Field label={t("Команда Telegram")} help={t("Наприклад, /bonus.")}><input value={block.command} onChange={e => update({ command: e.target.value })} /></Field>}
-      {block.type === 'quiz' && <QuestionFields questions={block.questions} onChange={questions => update({ questions })} notify={notify} />}
-      {block.type === 'trivia' && <Field label={t("Правильні відповіді")} help={t("Варіанти можна розділити комами.")}><input value={block.answer} onChange={e => update({ answer: e.target.value })} /></Field>}
-      {['quiz','trivia'].includes(block.type) && <>
+      <InspectorSection title="Вміст блоку" tone="content">
+        <Field label={t("Назва блоку")}><input value={block.title} onChange={e => update({ title: e.target.value })} /></Field>
+        <MessageField label={t('Повідомлення')} rows={4} value={block.text} formatted={block.textFormatted}
+          help={t('Посилання у тексті має формат [назва](https://example.com).')}
+          onChange={(text, textFormatted) => update({ text, textFormatted })} />
+        <MediaField value={attachments(block)} onChange={assets => update({ assets })} notify={notify} />
+        {block.type !== 'start' && <Field label={t("Команда Telegram")} help={t("Наприклад, /bonus.")}><input value={block.command} onChange={e => update({ command: e.target.value })} /></Field>}
+      </InspectorSection>
+      {block.type === 'quiz' && <InspectorSection title="Запитання квізу" tone="questions">
+        <QuestionFields questions={block.questions} onChange={questions => update({ questions })} notify={notify} />
+      </InspectorSection>}
+      {['quiz','trivia'].includes(block.type) && <InspectorSection title="Результати та переходи" tone="results">
+        {block.type === 'trivia' && <Field label={t("Правильні відповіді")} help={t("Варіанти можна розділити комами.")}><input value={block.answer} onChange={e => update({ answer: e.target.value })} /></Field>}
         <MessageField label={t('Після правильної відповіді')} rows={2} value={block.success} formatted={block.successFormatted}
           onChange={(success, successFormatted) => update({ success, successFormatted })} />
         <MessageField label={t('Після помилки')} rows={2} value={block.failure} formatted={block.failureFormatted}
@@ -48,8 +62,10 @@ function BlockInspector({ block, blocks, bot, update, remove, notify, close }) {
         </select></Field>
         <a className="button secondary" href="#quizzes">{t("Результати та ваучери")}</a>
         <label className="checkbox"><input type="checkbox" checked={block.returnToStart} onChange={e => update({ returnToStart: e.target.checked })} /> {t("Показати кнопку повернення на старт")}</label>
-      </>}
-      <KeyboardFields key={block.id} block={block} blocks={blocks} bot={bot} update={update} />
+      </InspectorSection>}
+      <InspectorSection title="Кнопки та переходи" tone="buttons">
+        <KeyboardFields key={block.id} block={block} blocks={blocks} bot={bot} update={update} />
+      </InspectorSection>
     </div>}
   </>;
 }
@@ -226,7 +242,7 @@ export function TestChat({ bot, close, record, log, rewards, start = '', label =
   </Modal>;
 }
 
-export default function Builder({ bot, bots, setBot, update, publish, notify, record, log, rewards, navigation, focusBlock }) {
+export default function Builder({ bot, bots, setBot, update, publish, setBlockArchive, notify, record, log, rewards, navigation, focusBlock }) {
   const draft = bot?.blocks;
   const published = bot?.published;
   const archive = bot?.archivedCampaigns;
@@ -240,6 +256,7 @@ export default function Builder({ bot, bots, setBot, update, publish, notify, re
   const [source, setSource] = useState(sources[0]);
   const [startBlock, setStartBlock] = useState(initialBlock?.id ?? '');
   const [versions, setVersions] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
   const [deleteBlock, setDeleteBlock] = useState(false);
   const [add, setAdd] = useState(null);
   const [layoutPreview, setLayoutPreview] = useState(() => suggestCompactLayout(blocks));
@@ -248,6 +265,20 @@ export default function Builder({ bot, bots, setBot, update, publish, notify, re
   if (!bot) return <><PageHeader title={t("Конструктор")} /><Empty title={t("Створіть бота, щоб додати сценарій")} /></>;
   const selectedNode = blocks.find(block => block.id === selected) || blocks.find(block => block.type === 'start') || blocks[0];
   const selectedBlock = draft.find(block => block.id === selectedNode?.id);
+
+  function archiveSelected(closeInspector) {
+    if (!setBlockArchive(bot.id, selectedBlock, true)) return;
+    if (startBlock === selectedBlock.id) setStartBlock('');
+    setSelected(null);
+    closeInspector();
+  }
+
+  function restoreArchived(block) {
+    if (!setBlockArchive(bot.id, block, false)) return false;
+    setSelected(block.id);
+    setInspectorOpen(true);
+    return true;
+  }
 
   function edit(id, patch) { update(bot.id, { blocks: draft.map(block => block.id === id ? { ...block, ...patch } : block) }); }
   const withLayout = (nodes, layout) => nodes.map(block => layout.has(block.id) ? { ...block, ...layout.get(block.id) } : block);
@@ -302,6 +333,7 @@ export default function Builder({ bot, bots, setBot, update, publish, notify, re
         </span>
       </>}
       actions={<>
+        <IconButton icon={Archive} label={t('Архів блоків')} aria-haspopup="dialog" onClick={() => setArchiveOpen(true)} />
         <IconButton icon={History} label={t("Версії")} onClick={() => setVersions(true)} />
         <IconButton icon={Play} label={t("Тестовий чат")} onClick={() => setPreviewOptions(true)} />
         <Button className="builder-publish" variant="primary" icon={Rocket} aria-label={t("Опублікувати")} title={t("Опублікувати")}
@@ -309,7 +341,8 @@ export default function Builder({ bot, bots, setBot, update, publish, notify, re
       </>}
       inspectorOpen={inspectorOpen} setInspectorOpen={setInspectorOpen}
       renderInspector={close => <BlockInspector block={selectedBlock} blocks={blocks} bot={bot} update={patch => edit(selectedBlock.id, patch)}
-        remove={() => setDeleteBlock(true)} notify={notify} close={close} />} />
+        archive={() => archiveSelected(close)} remove={() => setDeleteBlock(true)} notify={notify} close={close} />} />
+    {archiveOpen && <BlockArchive bot={bot} close={() => setArchiveOpen(false)} restore={restoreArchived} />}
     {add && <Modal title={t("Додати блок")} close={() => setAdd(null)}>
       <div className="choice-list">{['message','quiz','trivia'].map(type => { const Icon = blockIcons[type]; return <button type="button" key={type} onClick={() => insert(type)}><span className="metric-icon tone-blue"><Icon size={19} /></span><strong>{t(blockTypes[type])}</strong><ArrowRight size={17} /></button>; })}</div>
     </Modal>}

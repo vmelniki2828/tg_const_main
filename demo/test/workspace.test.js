@@ -7,7 +7,7 @@ import { loyaltyPeriods, saveLoyaltyPeriod } from '../src/loyalty-periods.js';
 import { voucherPools, vouchersHref } from '../src/voucher-pools.js';
 import { markers, messageParts, messagePlainText, toggleMessageFormat } from '../src/message-format.js';
 import { buttonPlacement, buttonUrl, keyboardColumns } from '../src/telegram-keyboard.js';
-import { activeScenario, archivedCampaign, interactiveBlocks, setCampaignArchived } from '../src/campaign-archive.js';
+import { activeScenario, archivedCampaign, interactiveBlocks, setBlockArchived } from '../src/campaign-archive.js';
 import { makeDemoCredential, readWorkspace, saveWorkspace, validDemoPassword } from '../src/local-store.js';
 import { periodBounds, reportActivity, reportSheets } from '../src/reports.js';
 
@@ -181,8 +181,8 @@ test('archiving a quiz suspends its entry points and vouchers while keeping hist
   const quiz = bot.blocks.find(block => block.type === 'quiz');
   const trivia = bot.blocks.find(block => block.type === 'trivia');
   trivia.successTarget = quiz.id;
-  const archivedBot = setCampaignArchived(bot, quiz.id, true, now);
-  assert.equal(setCampaignArchived(archivedBot, quiz.id, true, now), archivedBot);
+  const archivedBot = setBlockArchived(bot, quiz.id, true, now);
+  assert.equal(setBlockArchived(archivedBot, quiz.id, true, now), archivedBot);
   assert.equal(archivedBot.blocks, bot.blocks);
   assert.equal(archivedBot.published, bot.published);
   assert.deepEqual(archivedCampaign(archivedBot, quiz.id).block, quiz);
@@ -198,7 +198,7 @@ test('archiving a quiz suspends its entry points and vouchers while keeping hist
   const after = voucherPools(archivedBot, state.loyalty[bot.id], state.codes).find(pool => pool.id === quiz.id);
   assert.deepEqual(after, { ...before, active: false });
 
-  const restored = setCampaignArchived(archivedBot, quiz.id, false, now);
+  const restored = setBlockArchived(archivedBot, quiz.id, false, now);
   assert.equal(archivedCampaign(restored, quiz.id), undefined);
   assert.equal(activeScenario(restored.blocks, restored.archivedCampaigns), bot.blocks);
 });
@@ -207,7 +207,7 @@ test('archived quizzes survive publication and version changes and can return as
   const state = workspace();
   const bot = state.bots[0];
   const quiz = bot.blocks.find(block => block.type === 'quiz');
-  const archived = setCampaignArchived(bot, quiz.id, true, now);
+  const archived = setBlockArchived(bot, quiz.id, true, now);
   const publication = publishScenario(archived, now);
   assert.ok(!publication.published.some(block => block.id === quiz.id));
   assert.ok(!publication.published.some(block => block.buttons.some(button => button.target === quiz.id)));
@@ -218,9 +218,23 @@ test('archived quizzes survive publication and version changes and can return as
   const event = { botId: bot.id, personId: person.id, blockId: quiz.id, type: 'enter', sessionId: 'quiz-path', when: new Date(now).toISOString() };
   const report = reportActivity({ ...state, bots: [replacedDraft], activity: [event] }, { botId: bot.id });
   assert.equal(report.blocks[0].title, quiz.title);
-  const restored = setCampaignArchived(replacedDraft, quiz.id, false, now);
+  const restored = setBlockArchived(replacedDraft, quiz.id, false, now);
   assert.deepEqual(restored.blocks.find(block => block.id === quiz.id), quiz);
   assert.equal(restored.published, publication.published);
+});
+
+test('message blocks can be archived and restored without changing their content or connections', () => {
+  const bot = workspace().bots[0];
+  const [start, message] = bot.blocks;
+  assert.equal(message.type, 'message');
+  assert.ok(start.buttons.some(button => button.target === message.id));
+  assert.equal(setBlockArchived(bot, start.id, true, now), bot);
+  const archived = setBlockArchived(bot, message.id, true, now);
+  const active = activeScenario(archived.blocks, archived.archivedCampaigns);
+  assert.ok(!active.some(block => block.id === message.id));
+  assert.ok(!active[0].buttons.some(button => button.target === message.id));
+  assert.equal(archived.blocks, bot.blocks);
+  assert.equal(setBlockArchived(archived, message.id, false, now).blocks, bot.blocks);
 });
 
 test('mixed keyboards preserve legacy placement defaults and save independent button settings', () => {
