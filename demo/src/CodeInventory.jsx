@@ -3,7 +3,7 @@ import { Download, FileUp, Plus, Search, Trash2 } from 'lucide-react';
 import { t } from './i18n.js';
 import { day, exportExcel, importCsv, number, periods, uid } from './data';
 import { periodName } from './loyalty-periods.js';
-import { Button, Confirm, DataTable, IconButton, PanelHeader, Status } from './ui';
+import { Button, Confirm, DataTable, Field, IconButton, PanelHeader, Status } from './ui';
 import { archiveHref } from './workspace-api';
 
 export async function downloadReport(notify, name, headers, rows) {
@@ -46,8 +46,10 @@ export default function CodeInventory({ data, bot, scope, change, notify, reward
     </PanelHeader>
     <div className="inventory-form">
       <form className="inline-input" onSubmit={e => { e.preventDefault(); add(text); }}>
-        <input aria-label={t("Вставити коди")} placeholder={t("Вставте коди через пробіл")} value={text} onChange={event => setText(event.target.value)} />
-        <Button type="submit" icon={Plus} disabled={!text.trim()}>{t("Додати")}</Button>
+        <Field label={t('Вставити коди')}>
+          <input name="codes" placeholder={t('Вставте коди через пробіл')} value={text} onChange={event => setText(event.target.value)} />
+        </Field>
+        <Button type="submit" variant="primary" icon={Plus} disabled={!text.trim()}>{t('Додати коди')}</Button>
       </form>
       <label className="upload-button"><FileUp size={17} /> {t("Імпорт CSV")}<input type="file" accept=".csv,.txt,text/csv,text/plain" onChange={async event => {
         const field = event.currentTarget, file = field.files[0];

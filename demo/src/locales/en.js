@@ -718,12 +718,16 @@ export default {
   "Пошук розіграшів": "Search giveaways",
   "Назва, опис або бот": "Name, description, or bot",
   "Статистика": "Statistics",
-  "Запаси кодів для квізів, вікторин і програми лояльності.": "Voucher stock for quizzes, trivia, and the loyalty program.",
   "Керувати ваучерами": "Manage vouchers",
   "Усі запаси": "All pools",
   "Тип запасу": "Pool type",
   "Усі типи": "All types",
   "Пошук запасу": "Find a voucher pool",
   "Назва квізу, вікторини або періоду": "Quiz, trivia, or period name",
-  "Запаси ваучерів": "Voucher pools"
+  "Кожен квіз, вікторина й період лояльності мають свій запас кодів.": "Each quiz, trivia game, and loyalty period has its own voucher stock.",
+  "Поповнити": "Top up",
+  "Додати коди": "Add codes",
+  "Активні запаси": "Active pools",
+  "Інші запаси": "Other pools",
+  "Немає активних запасів": "No active pools"
 };

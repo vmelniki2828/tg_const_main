@@ -126,6 +126,23 @@ test('voucher pool overview groups existing stock by bot and shows destinations 
   assert.equal(vouchersHref(bot.id, 'loyalty', '24 години'), '#vouchers/one?kind=loyalty&scope=24+%D0%B3%D0%BE%D0%B4%D0%B8%D0%BD%D0%B8');
 });
 
+test('active voucher pools require a published path from start or an enabled loyalty period', () => {
+  const start = { id: 'start', type: 'start', buttons: [{ target: 'menu' }, { target: 'external', url: 'https://example.com' }] };
+  const menu = { id: 'menu', type: 'message', buttons: [{ target: 'start' }, { target: 'trivia' }] };
+  const trivia = { id: 'trivia', type: 'trivia', successTarget: 'quiz' };
+  const quiz = { id: 'quiz', type: 'quiz' };
+  const archived = { id: 'archived', type: 'quiz', buttons: [{ target: 'menu' }] };
+  const external = { id: 'external', type: 'quiz' };
+  const published = [start, menu, trivia, quiz, archived, external];
+  const blocks = [...published, { id: 'draft', type: 'quiz' }];
+  const bot = { id: 'one', status: 'active', blocks, published };
+  const config = { enabled: true, rewards: { '24 години': { enabled: true }, '7 днів': { enabled: false } } };
+  const activeIds = (bot, config) => voucherPools(bot, config, []).filter(pool => pool.active).map(pool => pool.id);
+  assert.deepEqual(activeIds(bot, config), ['quiz', 'trivia', '24 години']);
+  assert.deepEqual(activeIds({ ...bot, status: 'paused' }, config), []);
+  assert.deepEqual(activeIds(bot, { ...config, enabled: false }), ['quiz', 'trivia']);
+});
+
 test('publication validates transitions and keeps a detached history snapshot', () => {
   const bot = workspace().bots[0];
   bot.blocks[0].buttons[0].target = 'missing';
