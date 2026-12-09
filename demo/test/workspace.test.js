@@ -162,7 +162,7 @@ test('message formatting keeps existing plain text and links readable and never 
 test('publication validates transitions and keeps a detached history snapshot', () => {
   const bot = workspace().bots[0];
   bot.blocks[0].buttons[0].target = 'missing';
-  assert.throws(() => publishScenario(bot, now), /кнопки/);
+  assert.throws(() => publishScenario(bot, now), { message: /кнопки/, blockId: bot.blocks[0].id });
   bot.blocks[0].buttons[0].target = bot.blocks[1].id;
   const publication = publishScenario(bot, now);
   assert.equal(publication.revision, 2);
@@ -173,6 +173,35 @@ test('publication validates transitions and keeps a detached history snapshot', 
   assert.equal(source, 'Instagram');
   assert.equal(startTarget('newsletter:unknown', publication.published).block.type, 'start');
   assert.equal(startTarget('newsletter:loyalty', publication.published).loyalty, true);
+});
+
+test('publication skips disconnected branches and validates configured routes into them', () => {
+  const bot = workspace().bots[0];
+  const [start, message, , trivia] = bot.blocks;
+  const orphan = { ...message, id: 'orphan', buttons: [{ id: 'broken', label: 'Broken', target: '' },
+    { id: 'to-cycle', label: 'Cycle', target: 'cycle' }] };
+  const cycle = { ...message, id: 'cycle', buttons: [{ id: 'back-to-orphan', label: 'Back', target: orphan.id }] };
+  const direct = { ...message, id: 'direct', buttons: [], directEntry: true };
+  const deep = { ...message, id: 'deep', buttons: [] };
+  const deepText = { ...message, id: 'deep-text', buttons: [] };
+  const after = { ...message, id: 'after', buttons: [] };
+  const command = { ...trivia, command: '/bonus', successTarget: after.id };
+  message.buttons = [];
+  message.text = '**[Далі](https://t.me/' + bot.handle + '?start=deep-text)**';
+  message.textFormatted = true;
+  start.buttons.push({ id: 'deep', label: 'Own bot link', target: 'url', url: 'https://t.me/' + bot.handle + '?start=menu%3Adeep' },
+    { id: 'other', label: 'Another bot link', target: 'url', url: 'https://t.me/other_test_bot?start=orphan' });
+  bot.blocks = [start, message, orphan, cycle, direct, deep, deepText, command, after];
+
+  const publication = publishScenario(bot, now);
+  assert.deepEqual(publication.published.map(block => block.id), [start.id, message.id, direct.id, deep.id, deepText.id, command.id, after.id]);
+  assert.equal(bot.blocks.find(block => block.id === orphan.id), orphan);
+
+  orphan.command = 'old_campaign';
+  assert.throws(() => publishScenario(bot, now), { blockId: orphan.id });
+  orphan.command = '';
+  command.successTarget = orphan.id;
+  assert.throws(() => publishScenario(bot, now), { blockId: orphan.id });
 });
 
 test('archiving a quiz suspends its entry points and vouchers while keeping history attached to the same ID', () => {

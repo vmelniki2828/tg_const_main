@@ -3,6 +3,7 @@ import { loyaltyPeriods, periodName } from './loyalty-periods.js';
 import { messageError, t } from './i18n.js';
 import { buttonIsConfigured } from './telegram-keyboard.js';
 import { activeScenario, archivedCampaign, canArchiveBlock } from './campaign-archive.js';
+import { reachableScenario } from './flow-links.js';
 export { webUrl } from './web-url.js';
 
 export const AUTO_CHECK_INTERVAL = 60000;
@@ -189,32 +190,37 @@ export function removeDraftBlocks(bot, ids, { keepButtons = false } = {}) {
   return { ...bot, blocks };
 }
 
+function blockValidationError(block, message) {
+  return Object.assign(messageError(message, { title: block.title }), { blockId: block.id });
+}
+
 export function publishScenario(bot, now, activate = false) {
-  const blocks = activeScenario(bot.blocks, bot.archivedCampaigns);
-  const ids = new Set(blocks.map(block => block.id));
-  const destinations = new Set([...ids, loyaltyTarget]);
+  const blocks = reachableScenario(activeScenario(bot.blocks, bot.archivedCampaigns), bot.handle);
+  const destinations = new Set(blocks.map(block => block.id)).add(loyaltyTarget);
   const commands = new Set(['start', loyaltyTarget]);
   if (!blocks.some(block => block.type === 'start')) throw Error('Додайте стартовий блок.');
   for (const block of blocks) {
-    if (!block.title.trim()) throw Error('Заповніть назву блоку.');
+    if (!block.title.trim()) throw blockValidationError(block, 'Заповніть назву блоку.');
     if (block.type !== 'start' && block.command.trim()) {
       const command = block.command.trim().replace(/^\//, '').toLowerCase();
-      if (!/^[a-z0-9_]{1,32}$/.test(command) || commands.has(command)) throw messageError('Вкажіть унікальну команду в блоці «{title}».', { title: block.title });
+      if (!/^[a-z0-9_]{1,32}$/.test(command) || commands.has(command)) {
+        throw blockValidationError(block, 'Вкажіть унікальну команду в блоці «{title}».');
+      }
       commands.add(command);
     }
     if (block.type === 'quiz' && (!block.questions.length || block.questions.some(q =>
       !q.text.trim() || q.options.length < 2 || q.options.some(option => !option.trim()) || !q.options[q.correct]))) {
-      throw messageError('Заповніть запитання та варіанти відповідей у квізі «{title}».', { title: block.title });
+      throw blockValidationError(block, 'Заповніть запитання та варіанти відповідей у квізі «{title}».');
     }
     if (block.type === 'trivia' && !block.answer.split(',').some(answer => answer.trim())) {
-      throw messageError('Додайте відповідь до вікторини «{title}».', { title: block.title });
+      throw blockValidationError(block, 'Додайте відповідь до вікторини «{title}».');
     }
-    if (block.successTarget && !ids.has(block.successTarget) && block.successTarget !== loyaltyTarget) {
-      throw messageError('Оберіть перехід після успішної відповіді в блоці «{title}».', { title: block.title });
+    if (['quiz', 'trivia'].includes(block.type) && block.successTarget && !destinations.has(block.successTarget)) {
+      throw blockValidationError(block, 'Оберіть перехід після успішної відповіді в блоці «{title}».');
     }
     for (const button of block.buttons) {
       if (!buttonIsConfigured(button, destinations)) {
-        throw messageError('Заповніть текст і дію кнопки в блоці «{title}».', { title: block.title });
+        throw blockValidationError(block, 'Заповніть текст і дію кнопки в блоці «{title}».');
       }
     }
   }

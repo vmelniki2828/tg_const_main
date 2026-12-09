@@ -397,6 +397,15 @@ button.table-bot:hover strong { color: var(--primary-dark); text-decoration: und
 .edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .flow-node { position: absolute; width: var(--node-width); background: white; border: 1px solid #dae5f7; border-radius: 10px; box-shadow: 0 4px 14px #21396712; overflow: hidden; }
 .flow-node.selected { z-index: 1; border-color: #4c6bf2; box-shadow: 0 0 0 2px #3159e827, 0 6px 17px #21396712; }
+.flow-node[data-validation-error] { border-color: #b82443; outline: 2px solid #b82443; outline-offset: 2px; z-index: 2; }
+.flow-validation-pulse { position: absolute; inset: 0; pointer-events: none; border-radius: inherit; }
+@media (prefers-reduced-motion: no-preference) {
+  .flow-validation-pulse { box-shadow: inset 0 0 0 5px #e45370; animation: flow-validation-pulse .75s ease-out 3 both; }
+}
+@keyframes flow-validation-pulse {
+  from { opacity: .9; transform: scale(.96); }
+  to { opacity: 0; transform: scale(1); }
+}
 .node-top { position: relative; width: 100%; height: var(--node-header); border: 0; background: #eef3ff; color: #3d59b5; padding: 0 11px; display: flex; gap: 7px; align-items: center; text-align: left; font-size: 11px; font-weight: 760; }
 .node-start .node-top { background: #e7f8ee; color: #197253; }
 .node-quiz .node-top { background: #fff4dc; color: #905209; }

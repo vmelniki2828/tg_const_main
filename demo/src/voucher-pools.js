@@ -1,22 +1,11 @@
-import { flowLinks } from './flow-links.js';
+import { reachableScenario } from './flow-links.js';
 import { loyaltyPeriods, periodName } from './loyalty-periods.js';
 import { activeScenario, interactiveBlocks } from './campaign-archive.js';
 
-function reachableFromStart(blocks) {
-  const byId = new Map(blocks.map(block => [block.id, block]));
-  const start = blocks.find(block => block.type === 'start');
-  const visited = new Set(start ? [start.id] : []);
-  for (const id of visited) {
-    for (const link of flowLinks(byId.get(id))) {
-      if (!link.url && link.target !== 'url' && byId.has(link.target)) visited.add(link.target);
-    }
-  }
-  return visited;
-}
-
 export function voucherPools(bot, config, codes) {
   const activeBot = bot.status === 'active';
-  const reachable = reachableFromStart(activeBot ? activeScenario(bot.published, bot.archivedCampaigns) : []);
+  const published = activeBot ? reachableScenario(activeScenario(bot.published, bot.archivedCampaigns), bot.handle) : [];
+  const reachable = new Set(published.map(block => block.id));
   const stock = new Map();
   for (const code of codes) {
     if (code.botId !== bot.id) continue;

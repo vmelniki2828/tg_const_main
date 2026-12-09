@@ -21,7 +21,7 @@ const nodeDimensions = {
   '--node-preview': nodePreview + 'px', '--node-link': nodeLink + 'px', '--node-link-inset': nodeLinkInset + 'px',
 };
 
-function Node({ block, point, selected, positions, incoming, select, jump, move, edit, announce, highlight, selection }) {
+function Node({ block, point, selected, positions, incoming, select, jump, move, edit, announce, highlight, selection, validationAttempt }) {
   const Icon = blockIcons[block.type];
   const media = blockAttachments(block);
   const links = flowLinks(block);
@@ -30,7 +30,7 @@ function Node({ block, point, selected, positions, incoming, select, jump, move,
   const bodyControl = selection ? { htmlFor: checkboxId } : { type: 'button', onClick: edit };
   const highlighted = selection ? selection.ids.has(block.id) : selected;
   return <article className={'flow-node node-' + block.type + (highlighted ? ' selected' : '')} data-node-id={block.id}
-    style={{ left: point.x, top: point.y }}>
+    data-validation-error={validationAttempt} style={{ left: point.x, top: point.y }}>
     {incoming?.map(({ inputY }) => <i key={inputY} className="flow-port flow-port-in"
       style={{ top: inputY - 1 }} aria-hidden="true" />)}
     {selection ? <label className="node-top node-selection">
@@ -69,6 +69,7 @@ function Node({ block, point, selected, positions, incoming, select, jump, move,
         </li>;
       })}
     </ul>}
+    {validationAttempt !== undefined && <span key={validationAttempt} className="flow-validation-pulse" aria-hidden="true" />}
   </article>;
 }
 
@@ -89,7 +90,7 @@ function Connections({ links, paths, selected, activeLink }) {
 
 export default function FlowCanvas({
   blocks, selected, select, move, add, layoutPreview, canRestoreLayout, layoutVersion, changeLayout,
-  identity, actions, inspectorOpen, setInspectorOpen, renderInspector, selection,
+  identity, actions, inspectorOpen, setInspectorOpen, renderInspector, selection, publicationError,
 }) {
   const [camera, setCamera] = useState({ zoom: 1, left: 0, top: 0 });
   const [mode, setMode] = useState('canvas');
@@ -168,12 +169,14 @@ export default function FlowCanvas({
   }, [applyCamera]);
   const initial = useRef(byId.get(selected) || blocks[0]);
   useLayoutEffect(() => { focusNode(initial.current, 1); }, [focusNode]);
-  const lastView = useRef({ mode, layoutVersion });
+  const lastView = useRef({ mode, layoutVersion, publicationError });
   useLayoutEffect(() => {
     const changed = mode !== lastView.current.mode || layoutVersion !== lastView.current.layoutVersion;
-    lastView.current = { mode, layoutVersion };
-    if (changed && mode !== 'list') focusNode(blocks.find(block => block.id === selected), Math.max(.9, scaleRef.current));
-  }, [blocks, selected, mode, layoutVersion, focusNode]);
+    const newError = publicationError && publicationError !== lastView.current.publicationError;
+    lastView.current = { mode, layoutVersion, publicationError };
+    if (newError && mode === 'list') setMode('canvas');
+    if ((changed || newError) && mode !== 'list') focusNode(byId.get(selected), Math.max(.9, scaleRef.current));
+  }, [byId, selected, mode, layoutVersion, publicationError, focusNode]);
   const previous = useRef(blocks);
   useLayoutEffect(() => {
     if (blocks.length > previous.current.length && !previous.current.some(block => block.id === selected)) {
@@ -318,7 +321,8 @@ export default function FlowCanvas({
                 <Connections links={links} paths={paths} selected={selected} activeLink={activeLink} />
                 {visible.map(block => <Node key={block.id} block={block} point={positions.get(block.id)} selected={selected === block.id} incoming={incoming.get(block.id)}
                   positions={positions} select={() => select(block.id)} edit={() => edit(block.id)} jump={jump} move={move}
-                  announce={announce} highlight={setActiveLink} selection={selection} />)}
+                  announce={announce} highlight={setActiveLink} selection={selection}
+                  validationAttempt={block.id === publicationError?.blockId ? publicationError.attempt : undefined} />)}
               </div>
             </div>
           </div>

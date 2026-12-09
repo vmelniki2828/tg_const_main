@@ -17,6 +17,7 @@ import { arrangeBlocks, suggestCompactLayout } from './arrange-flow';
 import { attachmentsOf as attachments } from './flow-content';
 import { moveNode } from './flow-geometry';
 import { activeScenario, canArchiveBlock } from './campaign-archive.js';
+import { reachableScenario } from './flow-links.js';
 
 const loyaltyBlock = { id: loyaltyTarget, type: 'message', title: 'Винагороди за лояльність', questions: [], buttons: [] };
 
@@ -45,7 +46,11 @@ function BlockInspector({ block, blocks, bot, update, archive, remove, notify, c
           help={t('Посилання у тексті має формат [назва](https://example.com).')}
           onChange={(text, textFormatted) => update({ text, textFormatted })} />
         <MediaField value={attachments(block)} onChange={assets => update({ assets })} notify={notify} />
-        {block.type !== 'start' && <Field label={t("Команда Telegram")} help={t("Наприклад, /bonus.")}><input value={block.command} onChange={e => update({ command: e.target.value })} /></Field>}
+        {block.type !== 'start' && <>
+          <Field label={t("Команда Telegram")} help={t("Наприклад, /bonus.")}><input value={block.command} onChange={e => update({ command: e.target.value })} /></Field>
+          <label className="checkbox"><input type="checkbox" checked={Boolean(block.directEntry)}
+            onChange={event => update({ directEntry: event.target.checked })} /> {t('Доступ за прямим посиланням')}</label>
+        </>}
       </InspectorSection>
       {block.type === 'quiz' && <InspectorSection title="Запитання квізу" tone="questions">
         <QuestionFields questions={block.questions} onChange={questions => update({ questions })} notify={notify} />
@@ -250,6 +255,7 @@ export default function Builder({
   const archive = bot?.archivedCampaigns;
   const blocks = useMemo(() => activeScenario(draft ?? [], archive), [draft, archive]);
   const publishedBlocks = useMemo(() => activeScenario(published ?? [], archive), [published, archive]);
+  const publishable = useMemo(() => reachableScenario(blocks, bot?.handle), [blocks, bot?.handle]);
   const initialBlock = blocks.find(block => block.id === focusBlock);
   const [selected, setSelected] = useState(initialBlock?.id ?? null);
   const [inspectorOpen, setInspectorOpen] = useState(Boolean(initialBlock));
@@ -261,6 +267,7 @@ export default function Builder({
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [bulkIds, setBulkIds] = useState(null);
   const [deleteRequest, setDeleteRequest] = useState(null);
+  const [publicationError, setPublicationError] = useState(null);
   const selectionToggle = useRef(null);
   const [add, setAdd] = useState(null);
   const [layoutPreview, setLayoutPreview] = useState(() => suggestCompactLayout(blocks));
@@ -270,6 +277,16 @@ export default function Builder({
   const selectedNode = blocks.find(block => block.id === selected) || blocks.find(block => block.type === 'start') || blocks[0];
   const selectedBlock = draft.find(block => block.id === selectedNode?.id);
   const chosen = bulkIds ? blocks.filter(block => bulkIds.has(block.id) && canArchiveBlock(block)) : [];
+
+  function publishDraft() {
+    const { blockId } = publish(bot.id);
+    if (!blockId) {
+      setPublicationError(null);
+      return;
+    }
+    setSelected(blockId);
+    setPublicationError(previous => ({ blockId, attempt: (previous?.attempt ?? 0) + 1 }));
+  }
 
   function archiveSelected(closeInspector) {
     if (!setBlockArchive(bot.id, [selectedBlock], true)) return;
@@ -361,7 +378,7 @@ export default function Builder({
     setInspectorOpen(true);
     setAdd(null);
   }
-  const changed = JSON.stringify(blocks) !== JSON.stringify(publishedBlocks);
+  const changed = JSON.stringify(publishable) !== JSON.stringify(publishedBlocks);
   const previewBlocks = preview === 'published' ? publishedBlocks : blocks;
   const publishedTarget = startBlock === loyaltyTarget || publishedBlocks.some(block => block.id === startBlock) ? startBlock : '';
   const param = source + ':' + (preview === 'published' ? publishedTarget : startBlock);
@@ -370,7 +387,7 @@ export default function Builder({
     <FlowCanvas blocks={layoutPreview ? withLayout(blocks, layoutPreview) : blocks}
       selected={selectedBlock?.id} select={setSelected} move={moveBlock} add={setAdd}
       layoutPreview={Boolean(layoutPreview)} canRestoreLayout={Boolean(previousLayout)}
-      layoutVersion={layoutVersion} changeLayout={changeLayout} selection={selection}
+      layoutVersion={layoutVersion} changeLayout={changeLayout} selection={selection} publicationError={publicationError}
       identity={<>
         {navigation}
         <h1 className="sr-only">{t("Конструктор")}</h1>
@@ -388,7 +405,7 @@ export default function Builder({
           <IconButton icon={History} label={t("Версії")} onClick={() => setVersions(true)} />
           <IconButton icon={Play} label={t("Тестовий чат")} onClick={() => setPreviewOptions(true)} />
           <Button className="builder-publish" variant="primary" icon={Rocket} aria-label={t("Опублікувати")} title={t("Опублікувати")}
-            onClick={() => publish(bot.id)}><span>{t("Опублікувати")}</span></Button>
+            onClick={publishDraft}><span>{t("Опублікувати")}</span></Button>
         </>}
       </>}
       inspectorOpen={inspectorOpen} setInspectorOpen={setInspectorOpen}

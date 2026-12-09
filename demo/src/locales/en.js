@@ -298,6 +298,7 @@ export default {
   "Колір іконки": "Icon color",
   "Команда й доступ": "Team and access",
   "Команда Telegram": "Telegram command",
+  "Доступ за прямим посиланням": "Allow access via direct link",
   "Команди старт": "Start commands",
   "Компактний перегляд": "Compact preview",
   "Конструктор": "Builder",

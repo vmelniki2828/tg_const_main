@@ -1,4 +1,4 @@
-import { webUrl } from './domain.js';
+import { webUrl } from './web-url.js';
 
 export const markers = { bold: '**', italic: '_', underline: '++', strike: '~~', code: '`' };
 
@@ -42,4 +42,12 @@ export function messagePlainText(text, formatted) {
   if (!formatted) return text;
   return messageParts(text, true).map(part =>
     ['text', 'link', 'code'].includes(part.type) ? part.text : messagePlainText(part.text, true)).join('');
+}
+
+export function messageLinks(text, formatted) {
+  return messageParts(text, formatted).flatMap(part => {
+    if (part.type === 'link') return [part.url];
+    if (part.type === 'text' || part.type === 'code') return [];
+    return messageLinks(part.text, true);
+  });
 }

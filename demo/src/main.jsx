@@ -231,11 +231,14 @@ function App({ store, snapshot }) {
   }
   function savePublication(id, forceActive = false) {
     const target = store.getSnapshot().state.bots.find(item => item.id === id);
-    if (!target) return false;
+    if (!target) return { ok: false };
     try { updateBot(id, publishScenario(target, Date.now(), forceActive), 'Опубліковано сценарій · ' + target.name); }
-    catch (error) { notify(errorText(error)); return false; }
+    catch (error) {
+      notify(errorText(error));
+      return { ok: false, blockId: error.blockId };
+    }
     notify("Сценарій опубліковано");
-    return true;
+    return { ok: true };
   }
   const tester = actor || { id: 'preview', name: 'Гість демо' };
   function record(botId, block, success, score, answers, elapsedMs) {
