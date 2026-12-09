@@ -5,8 +5,9 @@ import { loyaltyTarget, startTarget, webUrl } from './domain';
 import { Attachment, MediaField } from './Media';
 import { BotMark, BotSelect, Button, Confirm, Empty, Field, IconButton, Modal, PageHeader, Status } from './ui';
 import FlowCanvas, { blockIcons } from './FlowCanvas';
-import { arrangeBlocks } from './arrange-flow';
+import { arrangeBlocks, suggestCompactLayout } from './arrange-flow';
 import { attachmentsOf as attachments } from './flow-content';
+import { moveNode } from './flow-geometry';
 
 const loyaltyBlock = { id: loyaltyTarget, type: 'message', title: 'Винагороди за лояльність', questions: [], buttons: [] };
 
@@ -209,7 +210,7 @@ export default function Builder({ bot, bots, setBot, update, publish, notify, re
   const [versions, setVersions] = useState(false);
   const [deleteBlock, setDeleteBlock] = useState(false);
   const [add, setAdd] = useState(null);
-  const [layoutPreview, setLayoutPreview] = useState(null);
+  const [layoutPreview, setLayoutPreview] = useState(() => suggestCompactLayout(bot?.blocks || []));
   const [previousLayout, setPreviousLayout] = useState(null);
   const [layoutVersion, setLayoutVersion] = useState(0);
   if (!bot) return <><PageHeader title="Конструктор" /><Empty title="Створіть бота, щоб додати сценарій" /></>;
@@ -240,7 +241,10 @@ export default function Builder({ bot, bots, setBot, update, publish, notify, re
     setLayoutVersion(version => version + 1);
   }
   function insert(type) {
-    const next = newBlock(type, add);
+    const anchor = layoutPreview?.get(selectedBlock?.id);
+    const position = anchor ? moveNode(selectedBlock, add.x - anchor.x, add.y - anchor.y) : add;
+    const next = newBlock(type, position);
+    if (layoutPreview) setLayoutPreview(current => new Map(current).set(next.id, add));
     update(bot.id, { blocks: [...blocks, next] });
     setSelected(next.id);
     setAdd(null);
@@ -298,6 +302,8 @@ export default function Builder({ bot, bots, setBot, update, publish, notify, re
           <strong>Версія {version.revision}</strong><small>{date(version.when)} · {version.blocks.length} блоків</small></div>
           <Button icon={RotateCcw} onClick={() => {
             update(bot.id, { blocks: structuredClone(version.blocks) });
+            setLayoutPreview(null);
+            setLayoutVersion(value => value + 1);
             setVersions(false);
             notify('Версію відкрито як чернетку');
           }}>Відновити в чернетку</Button></div>)}

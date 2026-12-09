@@ -229,9 +229,9 @@ export default function FlowCanvas({ blocks, selected, select, move, add, layout
       </div>}
     </div>
     {layoutPreview && <div className="flow-layout-preview">
-      <p role="status">Перегляд нового розташування</p>
+      <p role="status">Компактний перегляд</p>
       <div className="row-actions">
-        <Button onClick={() => changeLayout('cancel')}>Скасувати</Button>
+        <Button onClick={() => changeLayout('cancel')}>Початкові позиції</Button>
         <Button variant="primary" onClick={() => changeLayout('apply')}>Застосувати</Button>
       </div>
     </div>}

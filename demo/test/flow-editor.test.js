@@ -3,7 +3,7 @@ import test from 'node:test';
 import { archiveAsset } from '../server/projection/values.js';
 import { restoreFlowThumbnails } from '../server/restore-flow-thumbnails.js';
 import { decodeAttachmentName } from '../src/attachment-name.js';
-import { arrangeBlocks } from '../src/arrange-flow.js';
+import { arrangeBlocks, suggestCompactLayout } from '../src/arrange-flow.js';
 import { canvasGesture, flowBounds, flowEdgePath, flowNodeHeight, moveNode, nodeWidth, zoomAround } from '../src/flow-geometry.js';
 import { connectedGroups } from '../src/flow-links.js';
 
@@ -58,7 +58,7 @@ test('layout groups real branches, preserves links and keeps disconnected blocks
   assert.deepEqual(arrangeBlocks(blocks), positions);
   assert.equal(positions.size, blocks.length);
   const firstBranch = flowBounds(blocks.slice(0, 3).map(block => ({ ...block, ...positions.get(block.id) })));
-  assert.ok(positions.get('side-a').y > firstBranch.bottom);
+  assert.ok(positions.get('side-a').y > firstBranch.bottom || positions.get('side-a').x > firstBranch.right);
   assert.equal(positions.get('single').y, positions.get('single-two').y);
   assert.ok(positions.get('side-b').x >= positions.get('side-a').x + nodeWidth);
   for (const [id, point] of positions) {
@@ -68,6 +68,22 @@ test('layout groups real branches, preserves links and keeps disconnected blocks
       assert.ok(id === otherId || Math.abs(point.x - other.x) >= nodeWidth || Math.abs(point.y - other.y) >= height);
     }
   }
+});
+
+test('wide branches wrap and scattered scenarios open with an unsaved compact layout', () => {
+  const leaves = Array.from({ length: 20 }, (_, index) => ({
+    id: 'leaf-' + index, type: 'message', x: 900 + index * 300, y: 100 + index * 300, buttons: [],
+  }));
+  const block = { id: 'start', type: 'start', x: 60, y: 60, buttons: leaves.map(leaf => ({ id: leaf.id, target: leaf.id })) };
+  const blocks = [block, ...leaves];
+  const positions = suggestCompactLayout(blocks);
+  assert.ok(positions);
+  const compact = blocks.map(block => ({ ...block, ...positions.get(block.id) }));
+  const bounds = flowBounds(compact);
+  assert.ok(bounds.bottom - bounds.top <= 840);
+  assert.ok(new Set(leaves.map(leaf => positions.get(leaf.id).x)).size > 1);
+  assert.equal(suggestCompactLayout(compact), null);
+  assert.equal(blocks[0].x, 60);
 });
 
 test('each connection starts on its own row and stays anchored when moving the destination', () => {
