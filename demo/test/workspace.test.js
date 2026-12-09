@@ -6,6 +6,7 @@ import { advanceJobs, cancelJob, chatRewards, fillWinners, logChat, migrateDemo,
 import { loyaltyPeriods, saveLoyaltyPeriod } from '../src/loyalty-periods.js';
 import { voucherPools, vouchersHref } from '../src/voucher-pools.js';
 import { markers, messageParts, messagePlainText, toggleMessageFormat } from '../src/message-format.js';
+import { buttonPlacement, buttonUrl, keyboardColumns } from '../src/telegram-keyboard.js';
 import { makeDemoCredential, readWorkspace, saveWorkspace, validDemoPassword } from '../src/local-store.js';
 import { periodBounds, reportActivity, reportSheets } from '../src/reports.js';
 
@@ -171,6 +172,32 @@ test('publication validates transitions and keeps a detached history snapshot', 
   assert.equal(source, 'Instagram');
   assert.equal(startTarget('newsletter:unknown', publication.published).block.type, 'start');
   assert.equal(startTarget('newsletter:loyalty', publication.published).loyalty, true);
+});
+
+test('mixed keyboards preserve legacy placement defaults and save independent button settings', () => {
+  const bot = workspace().bots[0];
+  const [start, next] = bot.blocks;
+  const action = { id: 'action', label: 'Open', target: next.id };
+  const inline = { ...action, placement: 'inline', style: 'danger', icon_custom_emoji_id: '9007199254740993' };
+  const reply = { ...action, id: 'reply', placement: 'reply', style: 'success' };
+  const link = { id: 'link', label: 'Telegram', target: 'url', url: 'tg://user?id=42' };
+  const copy = { id: 'copy', label: 'Copy', action: 'copy_text', value: 'PROMO' };
+  assert.equal(buttonPlacement(action, start), 'reply');
+  assert.equal(buttonPlacement(action, { ...start, keyboardMode: 'inline' }), 'inline');
+  assert.equal(buttonPlacement(link, start), 'inline');
+  assert.equal(buttonUrl(link), 'tg://user?id=42');
+  assert.equal(buttonUrl({ ...link, url: 'javascript:alert(1)' }), '');
+  assert.equal(keyboardColumns({ keyboardColumns: 3 }, 'reply'), 3);
+  Object.assign(start, { buttons: [inline, reply, link, copy], inlineColumns: 4, replyColumns: 1, replyKeyboard: { resize_keyboard: true } });
+  assert.deepEqual(start.buttons.map(button => buttonPlacement(button, start)), ['inline', 'reply', 'inline', 'inline']);
+  assert.equal(keyboardColumns(start, 'inline'), 4);
+  assert.equal(keyboardColumns(start, 'reply'), 1);
+  assert.deepEqual(publishScenario(bot, now).published[0], start);
+  copy.value = '';
+  assert.throws(() => publishScenario(bot, now), /кнопки/);
+  copy.value = 'PROMO';
+  inline.icon_custom_emoji_id = '🙂';
+  assert.throws(() => publishScenario(bot, now), /кнопки/);
 });
 
 test('quiz retries reuse the issued voucher and reports reflect recorded events and time bounds', () => {

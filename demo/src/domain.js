@@ -1,18 +1,13 @@
 import { sources } from './data.js';
 import { loyaltyPeriods, periodName } from './loyalty-periods.js';
 import { messageError, t } from './i18n.js';
+import { buttonIsConfigured } from './telegram-keyboard.js';
+export { webUrl } from './web-url.js';
 
 export const AUTO_CHECK_INTERVAL = 60000;
 const stamp = now => new Date(now).toISOString();
 const personKey = (botId, personId) => botId + '/' + personId;
 export const loyaltyTarget = 'loyalty';
-
-export function webUrl(value) {
-  try {
-    const url = new URL(value);
-    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : '';
-  } catch { return ''; }
-}
 
 export function migrateDemo(state) {
   if (state.schemaVersion === 2) return state;
@@ -181,6 +176,7 @@ export function recordAttempt(state, { botId, actor, block, success, score, answ
 
 export function publishScenario(bot, now, activate = false) {
   const ids = new Set(bot.blocks.map(block => block.id));
+  const destinations = new Set([...ids, loyaltyTarget]);
   const commands = new Set(['start', loyaltyTarget]);
   if (!bot.blocks.some(block => block.type === 'start')) throw Error('Додайте стартовий блок.');
   for (const block of bot.blocks) {
@@ -201,7 +197,7 @@ export function publishScenario(bot, now, activate = false) {
       throw messageError('Оберіть перехід після успішної відповіді в блоці «{title}».', { title: block.title });
     }
     for (const button of block.buttons) {
-      if (!button.label.trim() || !(button.target === 'url' ? webUrl(button.url) : ids.has(button.target) || button.target === loyaltyTarget)) {
+      if (!buttonIsConfigured(button, destinations)) {
         throw messageError('Заповніть текст і дію кнопки в блоці «{title}».', { title: block.title });
       }
     }

@@ -1,13 +1,16 @@
 import { t } from './i18n.js';
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Copy, History, Link2, Play, Plus, Rocket, RotateCcw, Send, Trash2, X } from 'lucide-react';
+import { ArrowRight, Copy, History, Keyboard, Play, Rocket, RotateCcw, Send, Trash2, X } from 'lucide-react';
 import { blockTypes, date, newBlock, sources, uid } from './data';
-import { loyaltyTarget, startTarget, webUrl } from './domain';
+import { loyaltyTarget, startTarget } from './domain';
 import { Attachment, MediaField } from './Media';
 import { BotSelect, Button, Confirm, Empty, Field, IconButton, Modal, PageHeader, Status } from './ui';
 import FlowCanvas, { blockIcons } from './FlowCanvas';
 import QuestionFields from './QuestionFields';
 import MessageField, { RenderMessage } from './MessageField';
+import KeyboardFields from './KeyboardFields';
+import { ChatButton, ChatKeyboard } from './ChatKeyboard';
+import { buttonAction, buttonPlacement, keyboardColumns } from './telegram-keyboard.js';
 import { messagePlainText } from './message-format.js';
 import { arrangeBlocks, suggestCompactLayout } from './arrange-flow';
 import { attachmentsOf as attachments } from './flow-content';
@@ -16,9 +19,6 @@ import { moveNode } from './flow-geometry';
 const loyaltyBlock = { id: loyaltyTarget, type: 'message', title: 'Винагороди за лояльність', questions: [], buttons: [] };
 
 function BlockInspector({ block, blocks, update, remove, notify, close }) {
-  function patchButton(id, patch) {
-    update({ buttons: block.buttons.map(button => button.id === id ? { ...button, ...patch } : button) });
-  }
   return <>
     <div className="inspector-heading">
       <div>{block && <span className="eyebrow">{t(blockTypes[block.type])}</span>}<h2>{t("Редагування блоку")}</h2></div>
@@ -48,30 +48,7 @@ function BlockInspector({ block, blocks, update, remove, notify, close }) {
         <a className="button secondary" href="#quizzes">{t("Результати та ваучери")}</a>
         <label className="checkbox"><input type="checkbox" checked={block.returnToStart} onChange={e => update({ returnToStart: e.target.checked })} /> {t("Показати кнопку повернення на старт")}</label>
       </>}
-      <div className="inspector-section"><h3>{t("Кнопки та переходи")}</h3></div>
-      <Field label={t('Розташування кнопок')} help={t('Кнопки з посиланнями відображаються під повідомленням.')}>
-        <select value={block.keyboardMode || 'reply'} onChange={event => update({ keyboardMode: event.target.value })}>
-          <option value="inline">{t('Під повідомленням (Inline)')}</option>
-          <option value="reply">{t('Клавіатура біля поля вводу')}</option>
-        </select>
-      </Field>
-      <Field label={t('Кнопок у рядку')}>
-        <select value={block.keyboardColumns || 2} onChange={event => update({ keyboardColumns: Number(event.target.value) })}>
-          {[1, 2, 3].map(columns => <option key={columns} value={columns}>{columns}</option>)}
-        </select>
-      </Field>
-      {block.buttons.map((button, index) => <fieldset className="question" key={button.id}>
-        <legend>{t("Кнопка")} {index + 1}</legend>
-        <div className="inline-input"><input aria-label={t("Текст кнопки ") + (index + 1)} value={button.label} onChange={e => patchButton(button.id, { label: e.target.value })} />
-          <IconButton icon={Trash2} label={t("Видалити кнопку")} onClick={() => update({ buttons: block.buttons.filter(b => b.id !== button.id) })} /></div>
-        <Field label={t("Дія")}><select value={button.url || button.target === 'url' ? 'url' : button.target} onChange={e => patchButton(button.id, { target: e.target.value, url: '' })}>
-          <option value="">{t("Оберіть перехід")}</option><option value="url">{t("Відкрити посилання")}</option>
-          <option value={loyaltyTarget}>{t("Винагороди за лояльність")}</option>
-          {blocks.filter(b => b.id !== block.id).map(b => <option value={b.id} key={b.id}>{b.title}</option>)}
-        </select></Field>
-        {(button.url || button.target === 'url') && <Field label={t("Посилання")}><input type="url" placeholder="https://example.com" value={button.url} onChange={e => patchButton(button.id, { url: e.target.value })} /></Field>}
-      </fieldset>)}
-      <Button icon={Plus} onClick={() => update({ buttons: [...block.buttons, { id: uid(), label: 'Нова кнопка', target: '', url: '' }] })}>{t("Додати кнопку")}</Button>
+      <KeyboardFields key={block.id} block={block} blocks={blocks} update={update} />
     </div>}
   </>;
 }
@@ -87,6 +64,8 @@ export function TestChat({ bot, close, record, log, rewards, start = '', label =
   const [input, setInput] = useState('');
   const [answers, setAnswers] = useState([]);
   const [visited, setVisited] = useState([]);
+  const [keyboardHidden, setKeyboardHidden] = useState(false);
+  const [chatStatus, setChatStatus] = useState('');
   const sessionId = useRef(uid());
   const sessionSource = useRef(initial.source);
   const startedAt = useRef(Date.now());
@@ -107,7 +86,7 @@ export function TestChat({ bot, close, record, log, rewards, start = '', label =
     return messages;
   }
 
-  function enter(target, text, { via, source, back = false } = {}) {
+  function enter(target, text, { via, source, back = false, inline = false } = {}) {
     const next = target === loyaltyTarget ? loyaltyBlock : bot.blocks.find(value => value.id === target);
     if (!next) return;
     if (source) {
@@ -120,8 +99,10 @@ export function TestChat({ bot, close, record, log, rewards, start = '', label =
     setCorrect(0);
     setCompleted(false);
     setAnswers([]);
+    setKeyboardHidden(false);
+    setChatStatus('');
     startedAt.current = Date.now();
-    const messages = [{ role: 'me', text }, ...chatMessages(next)];
+    const messages = inline ? chatMessages(next) : [{ role: 'me', text }, ...chatMessages(next)];
     setHistory(items => [...items, ...messages]);
     log?.(sessionId.current, [
       ...(via ? [{ type: 'click', blockId: block.id, buttonId: via.id, buttonTitle: via.label }] : []),
@@ -178,21 +159,39 @@ export function TestChat({ bot, close, record, log, rewards, start = '', label =
     }
     setHistory(items => [...items, { role: 'me', text }, response]);
   }
-  const inlineMode = block.keyboardMode === 'inline';
-  const columns = [1, 2, 3].includes(block.keyboardColumns) ? block.keyboardColumns : 2;
+  const reply = block.replyKeyboard || {};
   const inline = [], keyboard = [];
-  const choices = inlineMode ? inline : keyboard;
+  const choices = (block.systemKeyboardMode ?? block.keyboardMode) === 'inline' ? inline : keyboard;
   const trackClick = (buttonId, buttonTitle) => log?.(sessionId.current,
     [{ type: 'click', blockId: block.id, buttonId, buttonTitle }], sessionSource.current);
+  async function clickButton(button, placement) {
+    const action = buttonAction(button);
+    if (action === 'transition') {
+      enter(button.target, button.label, { via: button, inline: placement === 'inline' });
+      return;
+    }
+    trackClick(button.id, button.label);
+    if (placement === 'reply' && reply.one_time_keyboard) setKeyboardHidden(true);
+    if (action === 'copy_text') {
+      try {
+        await navigator.clipboard.writeText(button.value || '');
+        setChatStatus(t('Текст скопійовано'));
+      } catch { setChatStatus(t('Не вдалося скопіювати текст.')); }
+    } else if (action === 'switch_inline_query_current_chat') {
+      const handle = bot.handle?.replace(/^@/, '');
+      if (handle) setInput('@' + handle + (button.query ? ' ' + button.query : ''));
+      else setChatStatus(t('Для Inline-запиту потрібне ім’я бота.'));
+    } else if (action.startsWith('switch_inline_query')) {
+      setChatStatus(t('Вибір чату для Inline-запиту відкривається в Telegram.'));
+    }
+  }
   if (block.type === 'quiz' && !completed && question) {
     choices.push(...question.options.map((option, index) => <Button key={'answer-' + index} onClick={() => answer(index)}>{option}</Button>));
   }
   for (const button of block.buttons) {
-    const url = button.target === 'url' && webUrl(button.url);
-    if (url) inline.push(<a className="button secondary" href={url} target="_blank" rel="noreferrer" key={button.id}
-      onClick={() => trackClick(button.id, button.label)}><Link2 size={15} />{button.label}</a>);
-    else choices.push(<Button key={button.id} disabled={!button.target || button.target === 'url'}
-      onClick={() => enter(button.target, button.label, { via: button })}>{button.label}</Button>);
+    const placement = buttonPlacement(button, block);
+    const group = placement === 'inline' ? inline : keyboard;
+    group.push(<ChatButton key={button.id} button={button} click={() => clickButton(button, placement)} />);
   }
   if (visited.length) choices.push(<Button key="back" onClick={() => enter(visited.at(-1), t('Назад'), { back: true })}>{t('Назад')}</Button>);
   if (completed && block.successTarget && (block.type === 'trivia' || correct === block.questions.length)) {
@@ -201,12 +200,7 @@ export function TestChat({ bot, close, record, log, rewards, start = '', label =
   if (completed && block.returnToStart) choices.push(<Button key="start" icon={RotateCcw}
     onClick={() => enter(startTarget('', bot.blocks).block.id, '/start', { source: sources[0] })}>{t('На старт')}</Button>);
 
-  function chatButtons(buttons, mode) {
-    if (!buttons.length) return null;
-    const label = t(mode === 'inline' ? 'Під повідомленням (Inline)' : 'Клавіатура біля поля вводу');
-    return <div className={'chat-buttons chat-buttons-' + mode} role="group" aria-label={label}
-      style={{ '--chat-columns': Math.min(columns, buttons.length) }}>{buttons}</div>;
-  }
+  const showKeyboard = Boolean(keyboard.length && !keyboardHidden);
 
   return <Modal title={t("Тестовий чат")} detail={bot.name + ' · ' + label} close={close}>
     <div className="chat"><div className="chat-history" ref={scroller} role="log" aria-label={t("Повідомлення чату")}>
@@ -217,11 +211,15 @@ export function TestChat({ bot, close, record, log, rewards, start = '', label =
             onLink={label => trackClick('text:' + block.id + ':' + label, label)} /> : message.text}
           {message.code && <>{t("\nВаучер: ")}<code>{message.code}</code></>}
         </div>
-        {index === history.length - 1 && chatButtons(inline, 'inline')}
+        {index === history.length - 1 && <ChatKeyboard buttons={inline} mode="inline" columns={keyboardColumns(block, 'inline')} />}
       </div>)}
     </div>
-      {chatButtons(keyboard, 'reply')}
-      <form className="chat-input" onSubmit={send}><input aria-label={t("Повідомлення")} placeholder={t("Написати повідомлення")} value={input} onChange={e => setInput(e.target.value)} />
+      {showKeyboard && <ChatKeyboard buttons={keyboard} mode="reply" columns={keyboardColumns(block, 'reply')} compact={reply.resize_keyboard} />}
+      {chatStatus && <p className="chat-status" role="status">{chatStatus}</p>}
+      <form className="chat-input" onSubmit={send}>
+        {keyboard.length > 0 && (!reply.is_persistent || keyboardHidden) && <IconButton icon={Keyboard} label={t('Клавіатура')}
+          aria-pressed={showKeyboard} onClick={() => setKeyboardHidden(value => !value)} />}
+        <input aria-label={t("Повідомлення")} placeholder={(showKeyboard && reply.input_field_placeholder) || t("Написати повідомлення")} value={input} onChange={e => setInput(e.target.value)} />
         <Button type="submit" variant="primary" icon={Send}>{t("Надіслати")}</Button></form>
     </div>
   </Modal>;
