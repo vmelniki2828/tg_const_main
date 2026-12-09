@@ -2,6 +2,7 @@ import { sources } from './data.js';
 import { loyaltyPeriods, periodName } from './loyalty-periods.js';
 import { messageError, t } from './i18n.js';
 import { buttonIsConfigured } from './telegram-keyboard.js';
+import { activeScenario } from './campaign-archive.js';
 export { webUrl } from './web-url.js';
 
 export const AUTO_CHECK_INTERVAL = 60000;
@@ -175,11 +176,12 @@ export function recordAttempt(state, { botId, actor, block, success, score, answ
 }
 
 export function publishScenario(bot, now, activate = false) {
-  const ids = new Set(bot.blocks.map(block => block.id));
+  const blocks = activeScenario(bot.blocks, bot.archivedCampaigns);
+  const ids = new Set(blocks.map(block => block.id));
   const destinations = new Set([...ids, loyaltyTarget]);
   const commands = new Set(['start', loyaltyTarget]);
-  if (!bot.blocks.some(block => block.type === 'start')) throw Error('Додайте стартовий блок.');
-  for (const block of bot.blocks) {
+  if (!blocks.some(block => block.type === 'start')) throw Error('Додайте стартовий блок.');
+  for (const block of blocks) {
     if (!block.title.trim()) throw Error('Заповніть назву блоку.');
     if (block.type !== 'start' && block.command.trim()) {
       const command = block.command.trim().replace(/^\//, '').toLowerCase();
@@ -203,7 +205,7 @@ export function publishScenario(bot, now, activate = false) {
     }
   }
   const revision = bot.revision + 1;
-  const published = structuredClone(bot.blocks);
+  const published = structuredClone(blocks);
   return { published, revision, versions: [...(bot.versions || []), { revision, blocks: published, when: stamp(now) }],
     status: activate || bot.status === 'draft' ? 'active' : bot.status };
 }

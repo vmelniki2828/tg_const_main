@@ -7,6 +7,7 @@ import { BotSelect, Button, DataTable, Empty, IconButton, Modal, PageHeader, Pan
 import { ActivityChart, timePeriods } from './Dashboard';
 import { useSnapshotSummary } from './useSnapshotSummary';
 import { archiveHref } from './workspace-api';
+import { archivedCampaign } from './campaign-archive.js';
 
 const sourceColors = ['#3159e8','#7288fa','#24a9b5','#a285ed','#e0a646'];
 const tabLabels = [['sources','Джерела'],['users','Користувачі'],['activity','Активність'],['popular','Популярні блоки й кнопки'],['paths','Маршрути']];
@@ -168,7 +169,8 @@ function PersonPath({ person, events, bot }) {
   const label = { start: t("Старт"), click: t("Натискання"), enter: t("Перехід"), answer: t("Відповідь") };
   return <div className="path-person"><strong>{person.name}</strong><small>{telegramHandle(person.handle)}</small>
     {events.length ? <ol className="path-list">{events.map(event => <li key={event.id}><span>{label[event.type]} · {event.buttonTitle ||
-      event.blockTitle || bot.blocks.find(block => block.id === event.blockId)?.title || t("Архівний блок")}</span>
+      event.blockTitle || bot.blocks.find(block => block.id === event.blockId)?.title ||
+      archivedCampaign(bot, event.blockId)?.block.title || t("Архівний блок")}</span>
       <small>{new Date(event.when).toLocaleString(locale())}</small></li>)}</ol> : <p className="muted">{t("За цей період подій немає.")}</p>}
   </div>;
 }

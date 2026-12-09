@@ -15,6 +15,7 @@ import Vouchers from './Vouchers';
 import { BotForm, Bots, initials, Login, Settings as WorkspaceSettings, Team } from './Management';
 import { BotMark, Brand, Button, Confirm, Empty, IconButton, Modal } from './ui';
 import { advanceJobs, chatRewards, logChat, migrateDemo, publishScenario, recordAttempt } from './domain';
+import { activeScenario } from './campaign-archive.js';
 import { clearAssets, readProfile, saveProfile } from './local-store';
 import { copiedWorkspace } from './workspace-mode';
 import { createBrowserWorkspace, createRemoteWorkspace } from './workspace-store';
@@ -231,7 +232,8 @@ function App({ store, snapshot }) {
     <h1>{previewBot ? previewBot.name : t("Сценарій недоступний")}</h1>
     <a className="button secondary" href={previewBot ? '#builder/' + previewBot.id : '#overview'}>{t("До робочого простору")}</a>
     <WorkspaceStatus snapshot={snapshot} store={store} />
-    {previewBot && <TestChat key={previewBot.id + '/' + location.start} bot={{ ...previewBot, blocks: previewBot.published }}
+    {previewBot && <TestChat key={previewBot.id + '/' + location.start}
+      bot={{ ...previewBot, blocks: activeScenario(previewBot.published, previewBot.archivedCampaigns) }}
       start={location.start} label={t("Опублікована версія")} close={() => go('builder/' + previewBot.id)}
       record={(...args) => record(previewBot.id, ...args)} log={(...args) => log(previewBot.id, ...args)} rewards={rewards} />}
   </section></div>;

@@ -1,12 +1,13 @@
 import { locale, messageError, t } from './i18n.js';
 import React, { useState } from 'react';
-import { CalendarDays, ChevronRight, Download, Play, Plus, Search, Settings2, Square, Trophy } from 'lucide-react';
+import { Archive, ArchiveRestore, CalendarDays, ChevronRight, Download, Play, Plus, Search, Settings2, Square, Trophy } from 'lucide-react';
 import { blockTypes, date, day, exportWorkbook, number, periods, telegramHandle, uid } from './data';
 import { AUTO_CHECK_INTERVAL, cancelJob, newJob } from './domain';
 import { BotSelect, Button, DataTable, Empty, Field, IconButton, PageHeader, PanelHeader, SearchField, SectionTabs, Status } from './ui';
 import AttemptDetails from './AttemptDetails';
 import CodeInventory, { downloadReport } from './CodeInventory';
-import { interactiveBlocks, vouchersHref } from './voucher-pools.js';
+import { vouchersHref } from './voucher-pools.js';
+import { archivedCampaign, interactiveBlocks, setCampaignArchived } from './campaign-archive.js';
 import QuizDraftForm from './QuizDraftForm';
 import LoyaltyPeriodForm from './LoyaltyPeriodForm';
 import { formatPeriodDuration, loyaltyPeriods, periodName, saveLoyaltyPeriod } from './loyalty-periods.js';
@@ -17,6 +18,7 @@ import { archiveHref } from './workspace-api';
 
 export function Quizzes({ data, bot, bots, setBot, change, notify }) {
   const [type, setType] = useState('quiz');
+  const [view, setView] = useState('current');
   const [selected, setSelected] = useState('');
   const [tab, setTab] = useState('results');
   const [search, setSearch] = useState('');
@@ -25,7 +27,11 @@ export function Quizzes({ data, bot, bots, setBot, change, notify }) {
   const [creating, setCreating] = useState(false);
   const [blockQuery, setBlockQuery] = useState('');
   if (!bot) return <><PageHeader title={t("Квізи та вікторини")} /><Empty title={t("Спочатку створіть бота")} /></>;
-  const blocks = interactiveBlocks(bot, type);
+  const archive = view === 'archive';
+  const campaigns = interactiveBlocks(bot, type);
+  const archived = campaigns.filter(block => archivedCampaign(bot, block.id))
+    .sort((a, b) => archivedCampaign(bot, b.id).when.localeCompare(archivedCampaign(bot, a.id).when));
+  const blocks = archive ? archived : campaigns.filter(block => !archivedCampaign(bot, block.id));
   const visible = blocks.filter(block => matchesSearch(blockQuery, block.title, messagePlainText(block.text, block.textFormatted),
     ...(block.questions || []).map(question => messagePlainText(question.text, question.formatted))));
   const block = visible.find(block => block.id === selected) || visible[0];
@@ -36,13 +42,14 @@ export function Quizzes({ data, bot, bots, setBot, change, notify }) {
     const changed = change(state => {
       const current = state.bots.find(item => item.id === bot.id);
       if (!current) throw messageError('Спочатку створіть бота');
-      const draft = createQuizDraft(current.blocks, input);
+      const draft = createQuizDraft(current.blocks, input, current.archivedCampaigns);
       quiz = draft.quiz;
       return { ...state, bots: state.bots.map(item => item === current ?
         { ...current, blocks: draft.blocks, updated: day(0) } : item) };
     }, 'Створено чернетку квізу · ' + input.title.trim());
     if (!changed) throw messageError('Не вдалося створити чернетку квізу.');
     setType('quiz');
+    setView('current');
     setBlockQuery('');
     setSelected(quiz.id);
     setTab('results');
@@ -50,6 +57,21 @@ export function Quizzes({ data, bot, bots, setBot, change, notify }) {
     setOutcome('all');
     setCreating(false);
     notify('Чернетку квізу створено');
+  }
+  function changeArchive() {
+    const now = Date.now();
+    const message = archive ? 'Повернено з архіву' : 'Перенесено в архів';
+    const changed = change(state => {
+      const current = state.bots.find(item => item.id === bot.id);
+      if (!current) return state;
+      const next = setCampaignArchived(current, block.id, !archive, now);
+      return next === current ? state : { ...state, bots: state.bots.map(item => item === current ? next : item) };
+    }, t(message) + ' · ' + block.title);
+    if (!changed) return;
+    setView(archive ? 'current' : 'archive');
+    setSelected(block.id);
+    setBlockQuery('');
+    notify(message);
   }
   const results = block ? data.attempts.filter(attempt => attempt.botId === bot.id && attempt.blockId === block.id) : [];
   const success = results.filter(result => result.success).length;
@@ -72,22 +94,33 @@ export function Quizzes({ data, bot, bots, setBot, change, notify }) {
       <Button icon={Download} disabled={!filtered.length} onClick={exportResults}>{t("Експорт Excel")}</Button>
       <Button icon={Plus} variant="primary" onClick={() => setCreating(true)}>{t('Створити квіз')}</Button>
     </PageHeader>
-    <SectionTabs values={[[ 'quiz',t("Квізи") ], [ 'trivia',t("Вікторини") ]]} value={type} onChange={setType} label={t("Тип інтерактиву")} />
-    {!blocks.length ? <section className="panel"><Empty title={t("У сценарії немає блоків цього типу")}><a className="button secondary" href={builder}>{t("Відкрити конструктор")}</a></Empty></section> :
+    <div className="campaign-filters">
+      <SectionTabs values={[[ 'quiz',t("Квізи") ], [ 'trivia',t("Вікторини") ]]} value={type} onChange={setType} label={t("Тип інтерактиву")} />
+      <SectionTabs values={[[ 'current', t('У роботі') ], [ 'archive', t('Архів') + ' (' + number(archived.length) + ')' ]]}
+        value={view} onChange={setView} label={t('Список квізів і вікторин')} />
+    </div>
+    {!blocks.length ? <section className="panel"><Empty title={t(archive ? 'Архів порожній' : 'Робочий список порожній')}>
+      {!archive && !archived.length && <a className="button secondary" href={builder}>{t("Відкрити конструктор")}</a>}
+    </Empty></section> :
       <div className="feature-grid">
         <section className="panel">
-          <PanelHeader title={type === 'quiz' ? t("Квізи бота") : t("Вікторини бота")} detail={blocks.length + t(" у сценарії")} />
+          <PanelHeader title={type === 'quiz' ? t("Квізи бота") : t("Вікторини бота")} />
           <div className="panel-inset"><SearchField label={t(type === 'quiz' ? 'Пошук квізів' : 'Пошук вікторин')}
             value={blockQuery} onChange={setBlockQuery} placeholder={t('Назва або текст запитання')} /></div>
           {!visible.length && <Empty title={t('Нічого не знайдено')} />}
           <div className="vertical-list">{visible.map(item => <button key={item.id} type="button" aria-pressed={block?.id === item.id} onClick={() => setSelected(item.id)}>
-            <Trophy size={18} /><span>{item.title}<small>{published.has(item.id) ? t(blockTypes[item.type]) : t('Чернетка')}</small></span><ChevronRight size={16} /></button>)}</div>
+            <Trophy size={18} /><span>{item.title}<small>{archive ? date(archivedCampaign(bot, item.id).when) :
+              t(published.has(item.id) ? blockTypes[item.type] : 'Чернетка')}</small></span><ChevronRight size={16} /></button>)}</div>
         </section>
         {block && <div className="stack">
           <section className="panel"><PanelHeader title={block.title} detail={messagePlainText(block.text, block.textFormatted)}>
             <div className="row-actions">
-              {!published.has(block.id) && <Status value="draft" />}
-              <a className="button secondary" href={builder}><Settings2 size={17} /> {t("Редагувати сценарій")}</a>
+              {archive && <Status value="paused" label={t('Архівовано')} />}
+              {!archive && !published.has(block.id) && <Status value="draft" />}
+              {!archive && <a className="button secondary" href={builder}><Settings2 size={17} /> {t("Редагувати сценарій")}</a>}
+              <Button icon={archive ? ArchiveRestore : Archive} onClick={changeArchive}>
+                {t(archive ? 'Повернути з архіву' : 'Архівувати')}
+              </Button>
               {tab === 'codes' && <a className="button secondary" href={vouchersHref(bot.id, type, block.id)}>{t('Керувати ваучерами')}</a>}
               {data.archive && <a className="button secondary" href={archiveHref(type === 'trivia' ? 'trivia' : 'attempts', bot.id, '', block.id)}>{t("Спроби в архіві")}</a>}
             </div>
@@ -108,7 +141,7 @@ export function Quizzes({ data, bot, bots, setBot, change, notify }) {
               </DataTable>
             </>}
           </section>
-          {tab === 'codes' && <CodeInventory key={block.id} data={data} bot={bot} scope={block.id} change={change} notify={notify} />}
+          {tab === 'codes' && <CodeInventory key={block.id} data={data} bot={bot} scope={block.id} title={block.title} change={change} notify={notify} />}
         </div>}
       </div>}
     {creating && <QuizDraftForm bot={bot} close={() => setCreating(false)} save={saveQuiz} notify={notify} />}

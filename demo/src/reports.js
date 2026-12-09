@@ -1,5 +1,6 @@
 import { t } from './i18n.js';
 import { day } from './data.js';
+import { scenarioBlockRecords } from './campaign-archive.js';
 
 const DAY = 86400000;
 const dayKey = value => value?.slice(0, 10);
@@ -25,8 +26,8 @@ export function reportActivity(state, { botId, start, end, loyaltyOnly } = {}) {
   const personStats = new Map(list.map(person => [groupKey(person), { sessions: new Set(), seconds: 0, quizzes: 0, vouchers: 0 }]));
   const blockKey = (botId, blockId) => JSON.stringify([botId, blockId]);
   const buttonKey = (botId, blockId, buttonId) => JSON.stringify([botId, blockId, buttonId]);
-  const blockNames = new Map(bots.flatMap(b => [...(b.published || []), ...b.blocks].map(block => [blockKey(b.id, block.id), block.title])));
-  const buttonNames = new Map(bots.flatMap(b => [...(b.published || []), ...b.blocks].flatMap(block =>
+  const blockNames = new Map(bots.flatMap(b => scenarioBlockRecords(b).map(block => [blockKey(b.id, block.id), block.title])));
+  const buttonNames = new Map(bots.flatMap(b => scenarioBlockRecords(b).flatMap(block =>
     block.buttons.map(button => [buttonKey(b.id, block.id, button.id), button.label]))));
 
   function sourceRow(name) {

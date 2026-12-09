@@ -1,10 +1,6 @@
 import { flowLinks } from './flow-links.js';
 import { loyaltyPeriods, periodName } from './loyalty-periods.js';
-
-export function interactiveBlocks(bot, type) {
-  return [...new Map([...bot.published, ...bot.blocks]
-    .filter(block => block.type === type).map(block => [block.id, block])).values()];
-}
+import { activeScenario, interactiveBlocks } from './campaign-archive.js';
 
 function reachableFromStart(blocks) {
   const byId = new Map(blocks.map(block => [block.id, block]));
@@ -20,7 +16,7 @@ function reachableFromStart(blocks) {
 
 export function voucherPools(bot, config, codes) {
   const activeBot = bot.status === 'active';
-  const reachable = reachableFromStart(activeBot ? bot.published : []);
+  const reachable = reachableFromStart(activeBot ? activeScenario(bot.published, bot.archivedCampaigns) : []);
   const stock = new Map();
   for (const code of codes) {
     if (code.botId !== bot.id) continue;

@@ -7,6 +7,7 @@ import { loyaltyPeriods, saveLoyaltyPeriod } from '../src/loyalty-periods.js';
 import { voucherPools, vouchersHref } from '../src/voucher-pools.js';
 import { markers, messageParts, messagePlainText, toggleMessageFormat } from '../src/message-format.js';
 import { buttonPlacement, buttonUrl, keyboardColumns } from '../src/telegram-keyboard.js';
+import { activeScenario, archivedCampaign, interactiveBlocks, setCampaignArchived } from '../src/campaign-archive.js';
 import { makeDemoCredential, readWorkspace, saveWorkspace, validDemoPassword } from '../src/local-store.js';
 import { periodBounds, reportActivity, reportSheets } from '../src/reports.js';
 
@@ -172,6 +173,54 @@ test('publication validates transitions and keeps a detached history snapshot', 
   assert.equal(source, 'Instagram');
   assert.equal(startTarget('newsletter:unknown', publication.published).block.type, 'start');
   assert.equal(startTarget('newsletter:loyalty', publication.published).loyalty, true);
+});
+
+test('archiving a quiz suspends its entry points and vouchers while keeping history attached to the same ID', () => {
+  const state = workspace();
+  const bot = state.bots[0];
+  const quiz = bot.blocks.find(block => block.type === 'quiz');
+  const trivia = bot.blocks.find(block => block.type === 'trivia');
+  trivia.successTarget = quiz.id;
+  const archivedBot = setCampaignArchived(bot, quiz.id, true, now);
+  assert.equal(setCampaignArchived(archivedBot, quiz.id, true, now), archivedBot);
+  assert.equal(archivedBot.blocks, bot.blocks);
+  assert.equal(archivedBot.published, bot.published);
+  assert.deepEqual(archivedCampaign(archivedBot, quiz.id).block, quiz);
+  assert.notEqual(archivedCampaign(archivedBot, quiz.id).block, quiz);
+  assert.equal(interactiveBlocks(archivedBot, 'quiz')[0].id, quiz.id);
+
+  const active = activeScenario(archivedBot.blocks, archivedBot.archivedCampaigns);
+  assert.ok(!active.some(block => block.id === quiz.id));
+  assert.ok(!active.some(block => block.buttons.some(button => button.target === quiz.id)));
+  assert.equal(active.find(block => block.id === trivia.id).successTarget, '');
+  assert.equal(startTarget(quiz.id, active).block.type, 'start');
+  const before = voucherPools(bot, state.loyalty[bot.id], state.codes).find(pool => pool.id === quiz.id);
+  const after = voucherPools(archivedBot, state.loyalty[bot.id], state.codes).find(pool => pool.id === quiz.id);
+  assert.deepEqual(after, { ...before, active: false });
+
+  const restored = setCampaignArchived(archivedBot, quiz.id, false, now);
+  assert.equal(archivedCampaign(restored, quiz.id), undefined);
+  assert.equal(activeScenario(restored.blocks, restored.archivedCampaigns), bot.blocks);
+});
+
+test('archived quizzes survive publication and version changes and can return as drafts', () => {
+  const state = workspace();
+  const bot = state.bots[0];
+  const quiz = bot.blocks.find(block => block.type === 'quiz');
+  const archived = setCampaignArchived(bot, quiz.id, true, now);
+  const publication = publishScenario(archived, now);
+  assert.ok(!publication.published.some(block => block.id === quiz.id));
+  assert.ok(!publication.published.some(block => block.buttons.some(button => button.target === quiz.id)));
+
+  const replacedDraft = { ...archived, ...publication, blocks: publication.published };
+  assert.deepEqual(interactiveBlocks(replacedDraft, 'quiz'), [quiz]);
+  const person = state.people.find(item => item.botId === bot.id);
+  const event = { botId: bot.id, personId: person.id, blockId: quiz.id, type: 'enter', sessionId: 'quiz-path', when: new Date(now).toISOString() };
+  const report = reportActivity({ ...state, bots: [replacedDraft], activity: [event] }, { botId: bot.id });
+  assert.equal(report.blocks[0].title, quiz.title);
+  const restored = setCampaignArchived(replacedDraft, quiz.id, false, now);
+  assert.deepEqual(restored.blocks.find(block => block.id === quiz.id), quiz);
+  assert.equal(restored.published, publication.published);
 });
 
 test('mixed keyboards preserve legacy placement defaults and save independent button settings', () => {

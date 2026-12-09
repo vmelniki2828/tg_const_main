@@ -2,15 +2,16 @@ import { newBlock, uid } from './data.js';
 import { availableBlockPosition, flowNodeHeight, nodeWidth } from './flow-geometry.js';
 import { messageError } from './i18n.js';
 
-export function quizStartOptions(blocks) {
+export function quizStartOptions(blocks, archive = {}) {
   const start = blocks.find(block => block.type === 'start');
-  const quizzes = new Map(blocks.filter(block => block.type === 'quiz').map(block => [block.id, block]));
+  const quizzes = new Map(blocks.filter(block => block.type === 'quiz' && !Object.hasOwn(archive, block.id))
+    .map(block => [block.id, block]));
   const entries = (start?.buttons || []).filter(button => !button.url && quizzes.has(button.target))
     .map(button => ({ button, quiz: quizzes.get(button.target) }));
   return { start, entries };
 }
 
-export function createQuizDraft(blocks, { title, questions, entry, buttonText, buttonId }) {
+export function createQuizDraft(blocks, { title, questions, entry, buttonText, buttonId }, archive) {
   const name = title.trim();
   if (!name) throw messageError('Заповніть назву блоку.');
   const normalized = questions.map(question => ({
@@ -24,7 +25,7 @@ export function createQuizDraft(blocks, { title, questions, entry, buttonText, b
     throw messageError('Варіанти відповіді в одному запитанні мають відрізнятися.');
   }
 
-  const { start, entries } = quizStartOptions(blocks);
+  const { start, entries } = quizStartOptions(blocks, archive);
   const anchor = start || blocks[0];
   const quiz = { ...newBlock('quiz'), title: name, text: '', questions: normalized };
   if (anchor) Object.assign(quiz, availableBlockPosition(blocks, { x: anchor.x + nodeWidth + 52, y: anchor.y }, flowNodeHeight(quiz)));

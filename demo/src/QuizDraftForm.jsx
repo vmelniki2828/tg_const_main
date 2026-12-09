@@ -5,7 +5,7 @@ import { quizStartOptions } from './quiz-draft.js';
 import { Button, Field, Modal } from './ui';
 
 export default function QuizDraftForm({ bot, close, save, notify }) {
-  const { start, entries } = quizStartOptions(bot.blocks);
+  const { start, entries } = quizStartOptions(bot.blocks, bot.archivedCampaigns);
   const [title, setTitle] = useState('');
   const [questions, setQuestions] = useState(() => [emptyQuestion()]);
   const [entry, setEntry] = useState(start ? 'new' : 'none');

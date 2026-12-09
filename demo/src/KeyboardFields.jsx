@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { uid } from './data.js';
 import { loyaltyTarget } from './domain.js';
+import { archivedCampaign } from './campaign-archive.js';
 import { t } from './i18n.js';
 import { availableActions, buttonAction, buttonActions, buttonPlacement, buttonStyles, chatTypes, keyboardColumns, keyboardLabels } from './telegram-keyboard.js';
 import { Button, Field, IconButton } from './ui';
@@ -19,7 +20,16 @@ function Toggle({ label, checked, onChange }) {
     onChange={event => onChange(event.target.checked)} /> {t(label)}</label>;
 }
 
-function ButtonFields({ block, button, index, blocks, update, remove, move, open, toggle, labelInput }) {
+export function ScenarioTargetOptions({ blocks, bot, source, value }) {
+  const archived = archivedCampaign(bot, value);
+  return <>
+    <option value={loyaltyTarget}>{t('Винагороди за лояльність')}</option>
+    {archived && <option value={value}>{archived.block.title} · {t('Архівовано')}</option>}
+    {blocks.filter(block => block.id !== source).map(block => <option key={block.id} value={block.id}>{block.title}</option>)}
+  </>;
+}
+
+function ButtonFields({ block, button, index, blocks, bot, update, remove, move, open, toggle, labelInput }) {
   const action = buttonAction(button);
   const placement = buttonPlacement(button, block);
   const supportedActions = availableActions(placement);
@@ -71,8 +81,7 @@ function ButtonFields({ block, button, index, blocks, update, remove, move, open
       {action === 'transition' && <Field label={t('Дія')}>
         <select value={button.target} onChange={event => update({ target: event.target.value })}>
           <option value="">{t('Оберіть перехід')}</option>
-          <option value={loyaltyTarget}>{t('Винагороди за лояльність')}</option>
-          {blocks.filter(node => node.id !== block.id).map(node => <option key={node.id} value={node.id}>{node.title}</option>)}
+          <ScenarioTargetOptions blocks={blocks} bot={bot} source={block.id} value={button.target} />
         </select>
       </Field>}
       {urlAction && <Field label={t('Посилання')} help={t(action === 'url' ? 'Підтримуються URL з http://, https:// і tg://.' : 'Потрібне посилання HTTPS.')}>
@@ -118,7 +127,7 @@ function ButtonFields({ block, button, index, blocks, update, remove, move, open
   </details>;
 }
 
-export default function KeyboardFields({ block, blocks, update }) {
+export default function KeyboardFields({ block, blocks, bot, update }) {
   const reply = block.replyKeyboard || {};
   const [expanded, setExpanded] = useState('');
   const labelInput = useRef(null);
@@ -150,7 +159,7 @@ export default function KeyboardFields({ block, blocks, update }) {
       <Button icon={Plus} onClick={() => add('inline')}>{t('Додати Inline')}</Button>
       <Button icon={Plus} onClick={() => add('reply')}>{t('Додати Reply')}</Button>
     </div>
-    {block.buttons.map((button, index) => <ButtonFields key={button.id} block={block} button={button} index={index} blocks={blocks}
+    {block.buttons.map((button, index) => <ButtonFields key={button.id} block={block} button={button} index={index} blocks={blocks} bot={bot}
       open={expanded === button.id} labelInput={expanded === button.id ? labelInput : null}
       toggle={() => setExpanded(expanded === button.id ? '' : button.id)}
       update={patch => update({ buttons: block.buttons.map(value => value === button ? { ...value, ...patch } : value) })}

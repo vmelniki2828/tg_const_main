@@ -1,5 +1,5 @@
 import { t } from './i18n.js';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Copy, History, Keyboard, Play, Rocket, RotateCcw, Send, Trash2, X } from 'lucide-react';
 import { blockTypes, date, newBlock, sources, uid } from './data';
 import { loyaltyTarget, startTarget } from './domain';
@@ -8,17 +8,18 @@ import { BotSelect, Button, Confirm, Empty, Field, IconButton, Modal, PageHeader
 import FlowCanvas, { blockIcons } from './FlowCanvas';
 import QuestionFields from './QuestionFields';
 import MessageField, { RenderMessage } from './MessageField';
-import KeyboardFields from './KeyboardFields';
+import KeyboardFields, { ScenarioTargetOptions } from './KeyboardFields';
 import { ChatButton, ChatKeyboard } from './ChatKeyboard';
 import { buttonAction, buttonPlacement, keyboardColumns } from './telegram-keyboard.js';
 import { messagePlainText } from './message-format.js';
 import { arrangeBlocks, suggestCompactLayout } from './arrange-flow';
 import { attachmentsOf as attachments } from './flow-content';
 import { moveNode } from './flow-geometry';
+import { activeScenario } from './campaign-archive.js';
 
 const loyaltyBlock = { id: loyaltyTarget, type: 'message', title: 'Винагороди за лояльність', questions: [], buttons: [] };
 
-function BlockInspector({ block, blocks, update, remove, notify, close }) {
+function BlockInspector({ block, blocks, bot, update, remove, notify, close }) {
   return <>
     <div className="inspector-heading">
       <div>{block && <span className="eyebrow">{t(blockTypes[block.type])}</span>}<h2>{t("Редагування блоку")}</h2></div>
@@ -42,13 +43,13 @@ function BlockInspector({ block, blocks, update, remove, notify, close }) {
         <MessageField label={t('Після помилки')} rows={2} value={block.failure} formatted={block.failureFormatted}
           onChange={(failure, failureFormatted) => update({ failure, failureFormatted })} />
         <Field label={t("Перехід після успіху")}><select value={block.successTarget || ''} onChange={e => update({ successTarget: e.target.value })}>
-          <option value="">{t("Залишитися в блоці")}</option><option value={loyaltyTarget}>{t("Винагороди за лояльність")}</option>
-          {blocks.filter(b => b.id !== block.id).map(b => <option value={b.id} key={b.id}>{b.title}</option>)}
+          <option value="">{t("Залишитися в блоці")}</option>
+          <ScenarioTargetOptions blocks={blocks} bot={bot} source={block.id} value={block.successTarget} />
         </select></Field>
         <a className="button secondary" href="#quizzes">{t("Результати та ваучери")}</a>
         <label className="checkbox"><input type="checkbox" checked={block.returnToStart} onChange={e => update({ returnToStart: e.target.checked })} /> {t("Показати кнопку повернення на старт")}</label>
       </>}
-      <KeyboardFields key={block.id} block={block} blocks={blocks} update={update} />
+      <KeyboardFields key={block.id} block={block} blocks={blocks} bot={bot} update={update} />
     </div>}
   </>;
 }
@@ -226,7 +227,12 @@ export function TestChat({ bot, close, record, log, rewards, start = '', label =
 }
 
 export default function Builder({ bot, bots, setBot, update, publish, notify, record, log, rewards, navigation, focusBlock }) {
-  const initialBlock = bot?.blocks.find(block => block.id === focusBlock);
+  const draft = bot?.blocks;
+  const published = bot?.published;
+  const archive = bot?.archivedCampaigns;
+  const blocks = useMemo(() => activeScenario(draft ?? [], archive), [draft, archive]);
+  const publishedBlocks = useMemo(() => activeScenario(published ?? [], archive), [published, archive]);
+  const initialBlock = blocks.find(block => block.id === focusBlock);
   const [selected, setSelected] = useState(initialBlock?.id ?? null);
   const [inspectorOpen, setInspectorOpen] = useState(Boolean(initialBlock));
   const [preview, setPreview] = useState('');
@@ -236,15 +242,15 @@ export default function Builder({ bot, bots, setBot, update, publish, notify, re
   const [versions, setVersions] = useState(false);
   const [deleteBlock, setDeleteBlock] = useState(false);
   const [add, setAdd] = useState(null);
-  const [layoutPreview, setLayoutPreview] = useState(() => suggestCompactLayout(bot?.blocks || []));
+  const [layoutPreview, setLayoutPreview] = useState(() => suggestCompactLayout(blocks));
   const [previousLayout, setPreviousLayout] = useState(null);
   const [layoutVersion, setLayoutVersion] = useState(0);
   if (!bot) return <><PageHeader title={t("Конструктор")} /><Empty title={t("Створіть бота, щоб додати сценарій")} /></>;
-  const blocks = bot.blocks;
-  const selectedBlock = blocks.find(block => block.id === selected) || blocks.find(block => block.type === 'start') || blocks[0];
+  const selectedNode = blocks.find(block => block.id === selected) || blocks.find(block => block.type === 'start') || blocks[0];
+  const selectedBlock = draft.find(block => block.id === selectedNode?.id);
 
-  function edit(id, patch) { update(bot.id, { blocks: blocks.map(block => block.id === id ? { ...block, ...patch } : block) }); }
-  const withLayout = layout => blocks.map(block => layout.has(block.id) ? { ...block, ...layout.get(block.id) } : block);
+  function edit(id, patch) { update(bot.id, { blocks: draft.map(block => block.id === id ? { ...block, ...patch } : block) }); }
+  const withLayout = (nodes, layout) => nodes.map(block => layout.has(block.id) ? { ...block, ...layout.get(block.id) } : block);
   function moveBlock(id, position) {
     if (layoutPreview) setLayoutPreview(current => new Map(current).set(id, position));
     else edit(id, position);
@@ -253,14 +259,14 @@ export default function Builder({ bot, bots, setBot, update, publish, notify, re
     if (action === 'preview') setLayoutPreview(arrangeBlocks(blocks));
     if (action === 'apply') {
       setPreviousLayout(new Map(blocks.map(({ id, x, y }) => [id, { x, y }])));
-      update(bot.id, { blocks: withLayout(layoutPreview) });
+      update(bot.id, { blocks: withLayout(draft, layoutPreview) });
       setLayoutPreview(null);
       notify("Розташування збережено");
       return;
     }
     if (action === 'cancel') setLayoutPreview(null);
     if (action === 'restore') {
-      update(bot.id, { blocks: withLayout(previousLayout) });
+      update(bot.id, { blocks: withLayout(draft, previousLayout) });
       setPreviousLayout(null);
       notify("Попереднє розташування відновлено");
     }
@@ -271,18 +277,18 @@ export default function Builder({ bot, bots, setBot, update, publish, notify, re
     const position = anchor ? moveNode(selectedBlock, add.x - anchor.x, add.y - anchor.y) : add;
     const next = newBlock(type, position);
     if (layoutPreview) setLayoutPreview(current => new Map(current).set(next.id, add));
-    update(bot.id, { blocks: [...blocks, next] });
+    update(bot.id, { blocks: [...draft, next] });
     setSelected(next.id);
     setInspectorOpen(true);
     setAdd(null);
   }
-  const changed = JSON.stringify(bot.blocks) !== JSON.stringify(bot.published);
-  const previewBlocks = preview === 'published' ? bot.published : bot.blocks;
-  const publishedTarget = startBlock === loyaltyTarget || bot.published.some(block => block.id === startBlock) ? startBlock : '';
+  const changed = JSON.stringify(blocks) !== JSON.stringify(publishedBlocks);
+  const previewBlocks = preview === 'published' ? publishedBlocks : blocks;
+  const publishedTarget = startBlock === loyaltyTarget || publishedBlocks.some(block => block.id === startBlock) ? startBlock : '';
   const param = source + ':' + (preview === 'published' ? publishedTarget : startBlock);
   const linked = window.location.origin + '/#preview/' + bot.id + '?' + new URLSearchParams({ start: source + ':' + publishedTarget });
   return <>
-    <FlowCanvas blocks={layoutPreview ? withLayout(layoutPreview) : blocks}
+    <FlowCanvas blocks={layoutPreview ? withLayout(blocks, layoutPreview) : blocks}
       selected={selectedBlock?.id} select={setSelected} move={moveBlock} add={setAdd}
       layoutPreview={Boolean(layoutPreview)} canRestoreLayout={Boolean(previousLayout)}
       layoutVersion={layoutVersion} changeLayout={changeLayout}
@@ -302,7 +308,7 @@ export default function Builder({ bot, bots, setBot, update, publish, notify, re
           onClick={() => publish(bot.id)}><span>{t("Опублікувати")}</span></Button>
       </>}
       inspectorOpen={inspectorOpen} setInspectorOpen={setInspectorOpen}
-      renderInspector={close => <BlockInspector block={selectedBlock} blocks={blocks} update={patch => edit(selectedBlock.id, patch)}
+      renderInspector={close => <BlockInspector block={selectedBlock} blocks={blocks} bot={bot} update={patch => edit(selectedBlock.id, patch)}
         remove={() => setDeleteBlock(true)} notify={notify} close={close} />} />
     {add && <Modal title={t("Додати блок")} close={() => setAdd(null)}>
       <div className="choice-list">{['message','quiz','trivia'].map(type => { const Icon = blockIcons[type]; return <button type="button" key={type} onClick={() => insert(type)}><span className="metric-icon tone-blue"><Icon size={19} /></span><strong>{t(blockTypes[type])}</strong><ArrowRight size={17} /></button>; })}</div>
@@ -312,7 +318,7 @@ export default function Builder({ bot, bots, setBot, update, publish, notify, re
         <Field label={t("Джерело аудиторії")}><select value={source} onChange={e => setSource(e.target.value)}>{sources.map(value => <option key={value} value={value}>{t(value)}</option>)}</select></Field>
         <Field label={t("Блок для першого повідомлення")}><select value={startBlock} onChange={e => setStartBlock(e.target.value)}>
           <option value="">{t("Стартовий блок")}</option><option value={loyaltyTarget}>{t("Винагороди за лояльність")}</option>
-          {bot.blocks.map(value => <option key={value.id} value={value.id}>{value.title}</option>)}</select></Field>
+          {blocks.map(value => <option key={value.id} value={value.id}>{value.title}</option>)}</select></Field>
         {bot.published.length > 0 && startBlock && !publishedTarget && <p className="muted">{t("У публікації цей блок ще відсутній. Посилання відкриє стартовий блок.")}</p>}
         {bot.published.length > 0 && <Field label={t("Локальне посилання на опубліковану версію")}><input value={linked} readOnly /></Field>}
       </div>
@@ -341,7 +347,7 @@ export default function Builder({ bot, bots, setBot, update, publish, notify, re
       </div>
     </Modal>}
     {deleteBlock && <Confirm close={() => setDeleteBlock(false)} title={t("Видалити блок?")} text={selectedBlock.title} onConfirm={() => {
-      update(bot.id, { blocks: blocks.filter(b => b.id !== selectedBlock.id).map(b => ({
+      update(bot.id, { blocks: draft.filter(b => b.id !== selectedBlock.id).map(b => ({
         ...b, successTarget: b.successTarget === selectedBlock.id ? '' : b.successTarget,
         buttons: b.buttons.map(button => button.target === selectedBlock.id ? { ...button, target: '' } : button),
       })) });

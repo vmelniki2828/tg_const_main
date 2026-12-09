@@ -225,6 +225,7 @@ button.table-bot:hover strong { color: var(--primary-dark); text-decoration: und
 .empty p { font-size: 12px; }
 .section-tabs { display: flex; align-items: center; gap: 3px; padding: 3px; background: #eef2fa; border: 1px solid #e5ebf5; border-radius: 9px; width: fit-content; max-width: 100%; overflow: auto; }
 .main > .section-tabs { margin-bottom: 16px; }
+.campaign-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .section-tabs button { color: #53647f; padding: 6px 8px; min-height: 31px; border-radius: 6px; background: transparent; font-size: 12px; font-weight: 620; }
 .section-tabs button:hover { color: var(--primary); }
 .section-tabs button[aria-pressed="true"] { background: white; border-color: #e3e9f7; color: var(--primary-dark); box-shadow: var(--shadow); }
