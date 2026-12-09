@@ -95,7 +95,7 @@ function ArchiveResults({ bots, filters, state, onPage, retry, openAttempt }) {
     <DataTable label={config.title} headings={headings} empty={!items.length}>
       {items.map(row => {
         const [first, ...remaining] = config.cells(row);
-        return <tr key={row.id}>
+        return <tr key={row.recordId}>
           <th scope="row">{first}</th>
           {remaining.map((cell, index) => <td key={index}>{cell}</td>)}
           <td>{labels.get(row.botId) || row.botId || dash}</td>

@@ -72,6 +72,7 @@ export async function readArchive(db, params) {
   const page = Math.min(requested, Math.max(1, Math.ceil(total / pageSize)));
   const cursor = source.find(filter, { projection, maxTimeMS: 8000 }).sort(sort).skip((page - 1) * pageSize).limit(pageSize);
   const rows = await cursor.toArray();
-  const items = config.attempt ? await mapAttempts(db, config.attempt, rows) : rows.map(config.map);
+  const mapped = config.attempt ? await mapAttempts(db, config.attempt, rows) : rows.map(config.map);
+  const items = mapped.map((row, index) => ({ ...row, recordId: id(rows[index]._id) }));
   return { items, total, page, pageSize };
 }
