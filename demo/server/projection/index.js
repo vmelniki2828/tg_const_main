@@ -1,4 +1,4 @@
-import { mapDaily, mapPath, mapPerson, mapAttempt, mapPopularBlock, mapPopularButton } from './analytics.js';
+import { mapPath, mapPerson, mapAttempt, mapPopularBlock, mapPopularButton } from './analytics.js';
 import { mapCheck, mapGiveaway, mapLoyalty, mapVoucher } from './campaigns.js';
 import { mapBot } from './scenarios.js';
 import { id, key } from './values.js';
@@ -13,7 +13,6 @@ const projections = {
   promocodes: 'botId code quizId activated activatedBy activatedAt',
   loyaltypromocodes: 'botId code period activated activatedBy activatedAt createdAt',
   usernavigationpaths: 'botId userId blockId blockName action buttonId buttonText previousBlockId timestamp sessionId',
-  dailyactivitystats: 'botId date activeUsers startCommandUsers buttonClickUsers totalButtonClicks totalCommands',
   blockstats: 'botId blockId blockName enterCount uniqueUsers lastEnteredAt',
   buttonstats: 'botId blockId buttonId buttonText clickCount uniqueUsers lastClickedAt',
 };
@@ -85,7 +84,7 @@ async function totals(db, collection, filter = {}) {
 
 export function projectWorkspace({
   bots, users = [], quizzes = [], trivia = [], quizCodes = [], loyaltyCodes = [],
-  configs = [], giveaways = [], checkJobs = [], paths = [], daily = [], blocks = [], buttons = [], counts = {},
+  configs = [], giveaways = [], checkJobs = [], paths = [], blocks = [], buttons = [], counts = {},
 }) {
   const vouchers = [...quizCodes.map(row => mapVoucher(row)), ...loyaltyCodes.map(row => mapVoucher(row, true))];
   const people = users.map(mapPerson).filter(person => person.id);
@@ -120,10 +119,7 @@ export function projectWorkspace({
     loyalty: Object.fromEntries(botsByName.map(bot => [bot.id, mapLoyalty(configByBot.get(bot.id))])),
     giveaways: giveaways.map(mapGiveaway), activity: paths.map(mapPath).filter(Boolean), checks: Object.fromEntries(checks),
     team: [{ ...localOwner }], events: [], outbox: [],
-    archive: { limits,
-      daily: daily.map(mapDaily).filter(row => row.when),
-      blocks: blocks.map(mapPopularBlock), buttons: buttons.map(mapPopularButton),
-    },
+    archive: { blocks: blocks.map(mapPopularBlock), buttons: buttons.map(mapPopularButton) },
   };
 }
 
@@ -134,7 +130,7 @@ export async function loadWorkspace(db) {
   const activeCode = { activated: true };
   const sampleUsers = sampleByBot(db, 'users', botIds, limits.people);
   const [users, quizzes, trivia, quizCodes, loyaltyCodes,
-    configs, giveaways, checkJobs, paths, daily, blocks, buttons, userCounts, quizCounts,
+    configs, giveaways, checkJobs, paths, blocks, buttons, userCounts, quizCounts,
     triviaCounts, quizIssued, loyaltyIssued] = await Promise.all([
     sampleUsers,
     sampleByBot(db, 'quizstats', botIds, limits.attempts),
@@ -145,7 +141,6 @@ export async function loadWorkspace(db) {
     read(db, 'giveaways', { filter: byBot, sort: { createdAt: -1 } }),
     read(db, 'loyaltycheckjobs', { filter: byBot, sort: { createdAt: -1 } }),
     sampleUsers.then(people => samplePaths(db, people)),
-    read(db, 'dailyactivitystats', { filter: byBot, sort: { date: 1 } }),
     read(db, 'blockstats', { filter: byBot }),
     read(db, 'buttonstats', { filter: byBot }),
     totals(db, 'users', byBot),
@@ -156,6 +151,6 @@ export async function loadWorkspace(db) {
   ]);
 
   return projectWorkspace({ bots, users, quizzes, trivia, quizCodes,
-    loyaltyCodes, configs, giveaways, checkJobs, paths, daily, blocks, buttons,
+    loyaltyCodes, configs, giveaways, checkJobs, paths, blocks, buttons,
     counts: { users: userCounts, quiz: quizCounts, trivia: triviaCounts, quizIssued, loyaltyIssued } });
 }

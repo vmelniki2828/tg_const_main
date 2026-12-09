@@ -45,7 +45,7 @@ test('campaign records keep their keys, history and local-only access', () => {
     configs: [{ botId: 'fixture', isEnabled: true, messages: { '7d': { enabled: true, message: 'Reward' } } }],
     checkJobs: [{ _id: 'job', botId: 'fixture', status: 'running', period: '7d', checked: 3 }],
     paths: [{ _id: 'event', botId: 'fixture', userId: 42, blockId: 'start', action: 'exit', buttonId: 1, timestamp: when }],
-    daily: [{ botId: 'fixture', date: when, activeUsers: 123, totalButtonClicks: 44 }],
+    blocks: [{ botId: 'fixture', blockId: 'start', enterCount: 123 }],
     giveaways: [{ _id: 'giveaway', botId: 'fixture', createdAt: when, status: 'completed',
       participants: [{ userId: 42, firstName: 'Person', weight: 2 }],
       prizes: [{ placeStart: 1, placeEnd: 1, name: 'Reward', winner: { userId: 42 } }] }],
@@ -63,7 +63,7 @@ test('campaign records keep their keys, history and local-only access', () => {
   assert.equal(state.giveaways[0].winners[0].place, 1);
   assert.equal(state.giveaways[0].winners[0].weight, 2);
   assert.equal(state.activity[0].type, 'click');
-  assert.equal(state.archive.daily[0].active, 123);
+  assert.equal(state.archive.blocks[0].count, 123);
   assert.equal(state.team[0].id, 'owner');
   assert.equal(state.team.length, 1);
 });

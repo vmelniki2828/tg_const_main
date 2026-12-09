@@ -63,13 +63,6 @@ export function mapPath(row) {
   };
 }
 
-export function mapDaily(row) {
-  return { botId: id(row.botId), when: timestamp(row.date).slice(0, 10),
-    active: count(row.activeUsers), starts: count(row.totalCommands ?? row.startCommandUsers),
-    clicks: count(row.totalButtonClicks), startUsers: count(row.startCommandUsers),
-    clickUsers: count(row.buttonClickUsers) };
-}
-
 export function mapPopularBlock(row) {
   return { botId: id(row.botId), id: id(row.blockId), title: text(row.blockName),
     count: count(row.enterCount), people: count(row.uniqueUsers), when: timestamp(row.lastEnteredAt) };

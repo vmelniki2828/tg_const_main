@@ -4,6 +4,7 @@ import { blockTypes, date, day, exportExcel, exportWorkbook, importCsv, number, 
 import { AUTO_CHECK_INTERVAL, cancelJob, newJob } from './domain';
 import { BotSelect, Button, Confirm, DataTable, Empty, Field, IconButton, PageHeader, PanelHeader, SectionTabs, Status } from './ui';
 import AttemptDetails from './AttemptDetails';
+import { archiveHref } from './workspace-api';
 
 async function downloadReport(notify, name, headers, rows) {
   try { await exportExcel(name, headers, rows); notify('Звіт завантажено'); }
@@ -41,6 +42,7 @@ export function CodeInventory({ data, bot, scope, change, notify }) {
   return <section className="panel inventory">
     <PanelHeader title="Ваучери" detail={number(available) + ' доступно · ' + number(codes.length - available) + ' видано'}>
       <Button icon={Download} onClick={() => downloadReport(notify, 'brandbot-vouchers', ['Код', 'Статус', 'Учасник'], codes.map(code => [code.code, code.usedBy ? 'Видано' : 'Доступний', code.usedBy]))}>Excel</Button>
+      {data.archive && <a className="button secondary" href={archiveHref(periods.includes(scope) ? 'loyalty' : 'codes', bot.id, '', scope)}>Ваучери в архіві</a>}
     </PanelHeader>
     <div className="inventory-form">
       <form className="inline-input" onSubmit={e => { e.preventDefault(); add(text); }}>
@@ -107,7 +109,9 @@ export function Quizzes({ data, bot, bots, setBot, change, notify }) {
           <div className="panel-inset"><a className="button secondary" href="#builder"><Settings2 size={17} /> Редагувати сценарій</a></div>
         </section>
         <div className="stack">
-          <section className="panel"><PanelHeader title={block.title} detail={block.text} />
+          <section className="panel"><PanelHeader title={block.title} detail={block.text}>
+            {data.archive && <a className="button secondary" href={archiveHref(type === 'trivia' ? 'trivia' : 'attempts', bot.id, '', block.id)}>Спроби в архіві</a>}
+          </PanelHeader>
             <div className="summary-strip">
               <div><small>Спроби</small><strong>{number(results.length)}</strong></div>
               <div><small>Успішно</small><strong>{number(success)}</strong></div>

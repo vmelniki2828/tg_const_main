@@ -22,6 +22,7 @@ export default function Analytics({ data, bot, bots, setBot, notify }) {
   const [page, setPage] = useState(1);
   const [pathQuery, setPathQuery] = useState('');
   const [pathFilter, setPathFilter] = useState('');
+  const [allTime, setAllTime] = useState(true);
   const bounds = periodBounds(Number(period));
   const since = start || bounds.start, until = end || bounds.end;
   const fullDaily = Boolean(data.archive && bot && !loyaltyOnly && ['sources', 'activity'].includes(tab) &&
@@ -42,6 +43,10 @@ export default function Analytics({ data, bot, bots, setBot, notify }) {
   const paths = exactPath ? [exactPath] : pathFilter ? people.filter(p => matches(p, pathFilter)).slice(0, 10) : [];
   const allSources = [...new Set(people.map(person => person.source))];
   const bySource = report.sources.map((row, i) => ({ ...row, color: sourceColors[i % sourceColors.length] }));
+  const archivePopularity = allTime && !loyaltyOnly && data.archive;
+  const topRows = list => list.filter(row => row.botId === bot.id).sort((a, b) => b.count - a.count);
+  const popularBlocks = archivePopularity ? topRows(data.archive.blocks) : report.blocks;
+  const popularButtons = archivePopularity ? topRows(data.archive.buttons) : report.buttons;
   let mark = 0;
   const ring = bySource.map(source => {
     const from = mark;
@@ -57,6 +62,10 @@ export default function Analytics({ data, bot, bots, setBot, notify }) {
         name: 'Активність копії', labels: ['День', 'Активні', 'Старти', 'Натискання', 'Спроби', 'Ваучери'],
         rows: snapshotDaily.map(row => [row.when, row.active, row.starts, row.clicks, row.quizzes, row.vouchers]),
       });
+      if (archivePopularity) sheets.push(
+        { name: 'Блоки за весь архів', labels: ['Блок', 'Переходи', 'Учасники'], rows: popularBlocks.map(row => [row.title, row.count, row.people]) },
+        { name: 'Кнопки за весь архів', labels: ['Кнопка', 'Натискання', 'Учасники'], rows: popularButtons.map(row => [row.title, row.count, row.people]) },
+      );
       await exportWorkbook('brandbot-analytics', sheets);
       notify('Звіт завантажено');
     }
@@ -109,10 +118,13 @@ export default function Analytics({ data, bot, bots, setBot, notify }) {
       <section className="panel"><PanelHeader title="За днями" detail={snapshotDaily ? 'Повна копія' : undefined} /><DataTable label="Активність за днями" headings={['День',...(!snapshotDaily ? ['Нові учасники'] : []),'Активні','Старти','Натискання','Квізи','Ваучери']} empty={!daily.length}>
         {[...(snapshotDaily || daily)].reverse().map(item => <tr key={item.when}><th scope="row">{date(item.when)}</th>{!snapshotDaily && <td>{item.joined}</td>}<td>{item.active}</td><td>{item.starts}</td><td>{item.clicks}</td><td>{item.quizzes}</td><td>{item.vouchers}</td></tr>)}
       </DataTable></section></div>}
-    {tab === 'popular' && <div className="dashboard-plots">
-      <Popularity title="Популярні блоки" label="Переходи" rows={report.blocks} />
-      <Popularity title="Популярні кнопки" label="Натискання" rows={report.buttons} />
-    </div>}
+    {tab === 'popular' && <>
+      {data.archive && !loyaltyOnly && <label className="checkbox"><input type="checkbox" checked={allTime} onChange={e => setAllTime(e.target.checked)} /> Увесь період імпорту</label>}
+      <div className="dashboard-plots">
+        <Popularity title="Популярні блоки" label="Переходи" rows={popularBlocks} />
+        <Popularity title="Популярні кнопки" label="Натискання" rows={popularButtons} />
+      </div>
+    </>}
     {tab === 'paths' && <section className="panel"><PanelHeader title="Маршрути" detail="Записані переходи й дії користувачів за обрані дати.">
       {data.archive && <a className="button secondary" href={archiveHref('activity', bot.id, /^\d+$/.test(pathFilter) ? pathFilter : '')}>Пошук в архіві</a>}
     </PanelHeader>

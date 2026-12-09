@@ -29,8 +29,8 @@ export const workspaceApi = {
   reset: revision => request('/reset', { method: 'POST', payload: { revision } }),
 };
 
-export function loadArchive({ collection, botId, q, page }, signal) {
-  const query = new URLSearchParams({ collection, botId, q, page });
+export function loadArchive({ collection, botId, q, page, scope = '' }, signal) {
+  const query = new URLSearchParams({ collection, botId, q, page, scope });
   return request('/archive?' + query, { signal });
 }
 
@@ -40,6 +40,8 @@ export function loadSnapshotSummary({ start, end, bot }, signal) {
   return request('/summary?' + params, { signal });
 }
 
-export function archiveHref(collection, botId = '', q = '') {
-  return '#archive?' + new URLSearchParams({ collection, botId, q });
+export function archiveHref(collection, botId = '', q = '', scope = '') {
+  const query = new URLSearchParams({ collection, botId, q });
+  if (scope) query.set('scope', scope);
+  return '#archive?' + query;
 }

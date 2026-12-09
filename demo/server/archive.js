@@ -1,6 +1,6 @@
 import { WorkspaceError } from './workspace-store.js';
 import { mapAttempt, mapPath, mapPerson } from './projection/analytics.js';
-import { mapVoucher } from './projection/campaigns.js';
+import { mapVoucher, periodLabels } from './projection/campaigns.js';
 import { documentTime, id, key } from './projection/values.js';
 
 const pageSize = 50;
@@ -12,10 +12,10 @@ const event = row => mapPath(row) || ({
 
 const tables = {
   people: { collection: 'users', select: 'userId firstName lastName username firstSource firstSourceDate firstSubscribedAt lastActivityTime isSubscribed totalSessions', map: mapPerson },
-  attempts: { collection: 'quizstats', select: 'userId blockId completedAt percentage completionTime correctAnswers totalQuestions answers', attempt: 'quiz' },
-  trivia: { collection: 'triviastats', select: 'userId blockId completedAt success userAnswer promoCode', attempt: 'trivia' },
-  codes: { collection: 'promocodes', select: 'code quizId activated activatedBy activatedAt', map: row => mapVoucher(row) },
-  loyalty: { collection: 'loyaltypromocodes', select: 'code period activated activatedBy activatedAt createdAt', map: row => mapVoucher(row, true) },
+  attempts: { collection: 'quizstats', select: 'userId blockId completedAt percentage completionTime correctAnswers totalQuestions answers', attempt: 'quiz', scope: 'blockId' },
+  trivia: { collection: 'triviastats', select: 'userId blockId completedAt success userAnswer promoCode', attempt: 'trivia', scope: 'blockId' },
+  codes: { collection: 'promocodes', select: 'code quizId activated activatedBy activatedAt', map: row => mapVoucher(row), scope: 'quizId' },
+  loyalty: { collection: 'loyaltypromocodes', select: 'code period activated activatedBy activatedAt createdAt', map: row => mapVoucher(row, true), scope: 'period' },
   activity: { collection: 'usernavigationpaths', select: 'userId blockId blockName action buttonId buttonText timestamp sessionId previousBlockId', map: event },
 };
 
@@ -36,9 +36,10 @@ async function mapAttempts(db, type, rows) {
 export async function readArchive(db, params) {
   const collection = params.get('collection') || 'people';
   const botId = (params.get('botId') || '').trim();
+  const scope = (params.get('scope') || '').trim();
   const query = (params.get('q') || '').trim().slice(0, 100);
   const requested = Number(params.get('page') || '1');
-  if (!Object.hasOwn(tables, collection) || botId.length > 100 || !Number.isSafeInteger(requested) || requested < 1) {
+  if (!Object.hasOwn(tables, collection) || botId.length > 100 || scope.length > 100 || !Number.isSafeInteger(requested) || requested < 1) {
     throw new WorkspaceError(400, 'Некоректні фільтри архіву.');
   }
   const numeric = /^\d+$/.test(query) && Number.isSafeInteger(Number(query));
@@ -46,6 +47,9 @@ export async function readArchive(db, params) {
   const config = tables[collection];
   const projection = Object.fromEntries(['botId', ...config.select.split(' ')].map(field => [field, 1]));
   const filter = botId ? { botId } : {};
+  if (scope && config.scope) {
+    filter[config.scope] = collection === 'loyalty' ? Object.keys(periodLabels).find(id => periodLabels[id] === scope) || scope : scope;
+  }
   if (query) {
     const regex = new RegExp(literalRegex(query.replace(/^@/, '')), 'i');
     switch (collection) {
@@ -57,7 +61,9 @@ export async function readArchive(db, params) {
         filter.$or = [{ code: regex }, ...(numeric ? [{ activatedBy: Number(query) }] : [])];
         break;
       default:
-        Object.assign(filter, numeric ? { userId: Number(query) } : { blockId: query });
+        if (numeric) filter.userId = Number(query);
+        else if (scope && scope !== query) filter.$and = [{ blockId: query }];
+        else filter.blockId = query;
     }
   }
   const source = db.collection(config.collection);

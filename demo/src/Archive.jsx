@@ -51,7 +51,7 @@ function filtersFromQuery(query) {
   const options = new URLSearchParams(query);
   const collection = options.get('collection');
   return { collection: Object.hasOwn(collections, collection) ? collection : 'people',
-    botId: options.get('botId') || '', q: options.get('q') || '', page: 1 };
+    botId: options.get('botId') || '', q: options.get('q') || '', scope: options.get('scope') || '', page: 1 };
 }
 
 function loadable({ collection, botId, q }) {
@@ -71,7 +71,7 @@ function useArchivePage(filters, retry) {
     return () => controller.abort();
   }, [filters, retry]);
   if (state?.filters === filters && state.retry === retry) return state;
-  const sameSearch = state?.result && ['collection', 'botId', 'q'].every(key => state.filters[key] === filters[key]);
+  const sameSearch = state?.result && ['collection', 'botId', 'q', 'scope'].every(key => state.filters[key] === filters[key]);
   return sameSearch ? { ...state, loading: true } : null;
 }
 
@@ -134,11 +134,11 @@ export default function Archive({ bots, query }) {
       <div className="panel-inset">
         <SectionTabs label="Колекція архіву" values={tabs} value={filters.collection} onChange={collection => {
           setInput('');
-          apply({ collection, q: '' });
+          apply({ collection, q: '', scope: '' });
         }} />
       </div>
       <form className="table-filters archive-filters" onSubmit={event => { event.preventDefault(); apply({ q: input.trim() }); }}>
-        <Field label="Бот"><select value={filters.botId} onChange={event => apply({ botId: event.target.value })}>
+        <Field label="Бот"><select value={filters.botId} onChange={event => apply({ botId: event.target.value, scope: '' })}>
           <option value="">{routeSearch ? 'Оберіть бота' : 'Усі боти'}</option>
           {filters.botId && !bots.some(bot => bot.id === filters.botId) && <option value={filters.botId}>{filters.botId}</option>}
           {bots.map(bot => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
@@ -146,6 +146,7 @@ export default function Archive({ bots, query }) {
         <Field label={config.search}><input type="search" value={input} inputMode={routeSearch ? 'numeric' : undefined}
           maxLength={100} onChange={event => setInput(event.target.value)} /></Field>
         <Button type="submit" icon={Search}>Знайти</Button>
+        {filters.scope && <Button onClick={() => apply({ scope: '' })}>Прибрати фільтр блоку або періоду</Button>}
       </form>
       <ArchiveResults bots={bots} filters={filters} state={state} retry={() => setRetry(count => count + 1)}
         onPage={page => apply({ page })} openAttempt={setAttempt} />
