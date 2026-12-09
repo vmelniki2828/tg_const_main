@@ -5,6 +5,7 @@ import { loyaltyTarget, startTarget, webUrl } from './domain';
 import { Attachment, MediaField } from './Media';
 import { BotMark, BotSelect, Button, Confirm, Empty, Field, IconButton, Modal, PageHeader, Status } from './ui';
 import FlowCanvas, { blockIcons } from './FlowCanvas';
+import { arrangeBlocks } from './arrange-flow';
 
 const attachments = node => node.assets || (node.media ? [node.media] : []);
 const loyaltyBlock = { id: loyaltyTarget, type: 'message', title: 'Винагороди за лояльність', questions: [], buttons: [] };
@@ -208,11 +209,36 @@ export default function Builder({ bot, bots, setBot, update, publish, notify, re
   const [versions, setVersions] = useState(false);
   const [deleteBlock, setDeleteBlock] = useState(false);
   const [add, setAdd] = useState(null);
+  const [layoutPreview, setLayoutPreview] = useState(null);
+  const [previousLayout, setPreviousLayout] = useState(null);
+  const [layoutVersion, setLayoutVersion] = useState(0);
   if (!bot) return <><PageHeader title="Конструктор" /><Empty title="Створіть бота, щоб додати сценарій" /></>;
   const blocks = bot.blocks;
   const selectedBlock = blocks.find(block => block.id === selected) || blocks.find(block => block.type === 'start') || blocks[0];
 
   function edit(id, patch) { update(bot.id, { blocks: blocks.map(block => block.id === id ? { ...block, ...patch } : block) }); }
+  const withLayout = layout => blocks.map(block => layout.has(block.id) ? { ...block, ...layout.get(block.id) } : block);
+  function moveBlock(id, position) {
+    if (layoutPreview) setLayoutPreview(current => new Map(current).set(id, position));
+    else edit(id, position);
+  }
+  function changeLayout(action) {
+    if (action === 'preview') setLayoutPreview(arrangeBlocks(blocks));
+    if (action === 'apply') {
+      setPreviousLayout(new Map(blocks.map(({ id, x, y }) => [id, { x, y }])));
+      update(bot.id, { blocks: withLayout(layoutPreview) });
+      setLayoutPreview(null);
+      notify('Розташування збережено');
+      return;
+    }
+    if (action === 'cancel') setLayoutPreview(null);
+    if (action === 'restore') {
+      update(bot.id, { blocks: withLayout(previousLayout) });
+      setPreviousLayout(null);
+      notify('Попереднє розташування відновлено');
+    }
+    setLayoutVersion(version => version + 1);
+  }
   function insert(type) {
     const next = newBlock(type, add);
     update(bot.id, { blocks: [...blocks, next] });
@@ -236,7 +262,10 @@ export default function Builder({ bot, bots, setBot, update, publish, notify, re
         <div className="builder-name"><BotMark bot={bot} /><div><strong>{bot.name}</strong><small>{changed ? 'Зміни в чернетці' : 'Опубліковано · версія ' + bot.revision}</small></div><Status value={bot.status} /></div>
       </div>
       <div className="builder-grid">
-        <FlowCanvas blocks={blocks} selected={selectedBlock?.id} select={setSelected} move={edit} add={setAdd} />
+        <FlowCanvas blocks={layoutPreview ? withLayout(layoutPreview) : blocks}
+          selected={selectedBlock?.id} select={setSelected} move={moveBlock} add={setAdd}
+          layoutPreview={Boolean(layoutPreview)} canRestoreLayout={Boolean(previousLayout)}
+          layoutVersion={layoutVersion} changeLayout={changeLayout} />
         <BlockInspector block={selectedBlock} blocks={blocks} update={patch => edit(selectedBlock.id, patch)} remove={() => setDeleteBlock(true)} notify={notify} />
       </div>
     </div>

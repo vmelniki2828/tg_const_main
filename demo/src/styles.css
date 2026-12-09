@@ -300,6 +300,19 @@ button.table-bot:hover strong { color: var(--primary-dark); text-decoration: und
 .zoom .icon-button { min-height: 31px; height: 31px; width: 30px; }
 .builder-grid { display: grid; grid-template-columns: minmax(0, 1fr) 302px; min-height: 570px; }
 .flow-workspace { min-width: 0; display: flex; flex-direction: column; }
+.flow-view-controls, .flow-layout-preview { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; padding: 8px 12px; }
+.flow-view-controls { border-bottom: 1px solid var(--border); }
+.flow-layout-preview { background: #edf3ff; border-bottom: 1px solid #d9e5fd; color: var(--primary-dark); font-size: 12px; }
+.flow-block-list { padding: 12px; display: grid; gap: 8px; }
+.flow-block-list > p { font-size: 12px; }
+.flow-block-list ul { list-style: none; padding: 0; margin: 0; overflow: auto; max-height: 62vh; }
+.flow-block-list li + li { margin-top: 4px; }
+.flow-block-list li button { display: flex; gap: 8px; width: 100%; align-items: center; justify-content: space-between; text-align: left; color: var(--ink); background: white; border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; }
+.flow-block-list li button[aria-pressed="true"] { background: #edf3ff; border-color: var(--primary); }
+.flow-block-list li button > span { min-width: 0; }
+.flow-block-list li button svg { flex: none; }
+.flow-block-list strong, .flow-block-list small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.flow-block-list small { margin-top: 3px; color: var(--subtle); font-size: 11px; }
 .flow-controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 12px; }
 .flow-controls > select { flex: 1; min-width: min(100%, 135px); max-width: 280px; }
 .flow-help { padding: 0 12px 8px; font-size: 11px; color: var(--subtle); }

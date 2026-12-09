@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { archiveAsset } from '../server/projection/values.js';
 import { decodeAttachmentName } from '../src/attachment-name.js';
-import { canvasGesture, moveNode, zoomAround } from '../src/flow-geometry.js';
+import { arrangeBlocks } from '../src/arrange-flow.js';
+import { canvasGesture, flowBounds, moveNode, nodeHeight, nodeWidth, zoomAround } from '../src/flow-geometry.js';
+import { connectedGroups } from '../src/flow-links.js';
 
 test('canvas navigation takes priority over block dragging for Ctrl, right click and the hand tool', () => {
   const handle = { button: 0, onNode: true, onHandle: true, pointerType: 'mouse' };
@@ -32,4 +34,35 @@ test('archive attachments restore Latin-1 and Windows-1252 filename corruption w
   assert.equal(decodeAttachmentName(cyrillic), cyrillic);
   assert.equal(decodeAttachmentName('Ñandú.png'), 'Ñandú.png');
   assert.equal(archiveAsset({ path: '/files/logo.png?preview=1' }).name, 'logo.png');
+});
+
+test('layout groups real branches, preserves links and keeps disconnected blocks accessible', () => {
+  const block = (id, targets = [], type = 'message') => ({
+    id, type, title: id, x: 8000, y: 6000,
+    buttons: targets.map(target => ({ id: target, target })),
+  });
+  const blocks = [
+    block('a', ['quiz', 'url'], 'start'),
+    { ...block('quiz', ['a', 'missing'], 'quiz'), successTarget: 'result' },
+    block('result'),
+    block('side-a', ['side-b']),
+    block('side-b'),
+    block('single'),
+    block('single-two'),
+  ];
+  const original = structuredClone(blocks);
+  assert.deepEqual(connectedGroups(blocks), [['a', 'quiz', 'result'], ['side-a', 'side-b'], ['single'], ['single-two']]);
+  const positions = arrangeBlocks(blocks);
+  assert.deepEqual(blocks, original);
+  assert.deepEqual(arrangeBlocks(blocks), positions);
+  assert.equal(positions.size, blocks.length);
+  const firstBranch = flowBounds(['a', 'quiz', 'result'].map(id => positions.get(id)));
+  assert.ok(positions.get('side-a').y > firstBranch.bottom);
+  assert.equal(positions.get('single').y, positions.get('single-two').y);
+  assert.ok(positions.get('side-b').x >= positions.get('side-a').x + nodeWidth);
+  for (const [id, point] of positions) {
+    for (const [otherId, other] of positions) {
+      assert.ok(id === otherId || Math.abs(point.x - other.x) >= nodeWidth || Math.abs(point.y - other.y) >= nodeHeight);
+    }
+  }
 });
