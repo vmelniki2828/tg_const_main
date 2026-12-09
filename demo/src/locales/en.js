@@ -729,5 +729,17 @@ export default {
   "Додати коди": "Add codes",
   "Активні запаси": "Active pools",
   "Інші запаси": "Other pools",
-  "Немає активних запасів": "No active pools"
+  "Немає активних запасів": "No active pools",
+  "Жирний": "Bold",
+  "Курсив": "Italic",
+  "Підкреслений": "Underline",
+  "Закреслений": "Strikethrough",
+  "Моноширинний": "Monospace",
+  "Форматування тексту": "Text formatting",
+  "Перегляд форматування": "Preview formatting",
+  "Розташування кнопок": "Button placement",
+  "Кнопки з посиланнями відображаються під повідомленням.": "Link buttons appear below the message.",
+  "Під повідомленням (Inline)": "Below the message (Inline)",
+  "Клавіатура біля поля вводу": "Keyboard by the message field",
+  "Кнопок у рядку": "Buttons per row"
 };

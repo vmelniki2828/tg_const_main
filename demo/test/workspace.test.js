@@ -5,6 +5,7 @@ import { createDemo, periods, workbookBuffer } from '../src/data.js';
 import { advanceJobs, cancelJob, chatRewards, fillWinners, logChat, migrateDemo, newJob, prizeSlots, publishScenario, recordAttempt, setWinner, startTarget } from '../src/domain.js';
 import { loyaltyPeriods, saveLoyaltyPeriod } from '../src/loyalty-periods.js';
 import { voucherPools, vouchersHref } from '../src/voucher-pools.js';
+import { markers, messageParts, messagePlainText, toggleMessageFormat } from '../src/message-format.js';
 import { makeDemoCredential, readWorkspace, saveWorkspace, validDemoPassword } from '../src/local-store.js';
 import { periodBounds, reportActivity, reportSheets } from '../src/reports.js';
 
@@ -141,6 +142,19 @@ test('active voucher pools require a published path from start or an enabled loy
   assert.deepEqual(activeIds(bot, config), ['quiz', 'trivia', '24 години']);
   assert.deepEqual(activeIds({ ...bot, status: 'paused' }, config), []);
   assert.deepEqual(activeIds(bot, { ...config, enabled: false }), ['quiz', 'trivia']);
+});
+
+test('message formatting keeps existing plain text and links readable and never treats raw text as HTML', () => {
+  const text = '<b>markup</b> **before** and [valid](https://example.com) [bad](javascript:alert)';
+  const plain = messageParts(text);
+  assert.equal(plain[0].text, '<b>markup</b> **before** and ');
+  assert.equal(plain.find(part => part.type === 'link').url, 'https://example.com/');
+  assert.deepEqual(messageParts(text, true).filter(part => part.type === 'bold'), [{ type: 'bold', text: 'before' }]);
+  assert.equal(messagePlainText('**Bold _italic_** ++underlined++ ~~struck~~', true), 'Bold italic underlined struck');
+  const formatted = toggleMessageFormat('Hello there', 6, 11, markers.bold);
+  assert.deepEqual(formatted, { value: 'Hello **there**', start: 8, end: 13 });
+  assert.deepEqual(toggleMessageFormat(formatted.value, formatted.start, formatted.end, markers.bold),
+    { value: 'Hello there', start: 6, end: 11 });
 });
 
 test('publication validates transitions and keeps a detached history snapshot', () => {

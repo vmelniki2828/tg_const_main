@@ -11,6 +11,7 @@ import QuizDraftForm from './QuizDraftForm';
 import LoyaltyPeriodForm from './LoyaltyPeriodForm';
 import { formatPeriodDuration, loyaltyPeriods, periodName, saveLoyaltyPeriod } from './loyalty-periods.js';
 import { matchesSearch } from './list-search.js';
+import { messagePlainText } from './message-format.js';
 import { createQuizDraft } from './quiz-draft.js';
 import { archiveHref } from './workspace-api';
 
@@ -25,8 +26,8 @@ export function Quizzes({ data, bot, bots, setBot, change, notify }) {
   const [blockQuery, setBlockQuery] = useState('');
   if (!bot) return <><PageHeader title={t("Квізи та вікторини")} /><Empty title={t("Спочатку створіть бота")} /></>;
   const blocks = interactiveBlocks(bot, type);
-  const visible = blocks.filter(block => matchesSearch(blockQuery, block.title, block.text,
-    ...(block.questions || []).map(question => question.text)));
+  const visible = blocks.filter(block => matchesSearch(blockQuery, block.title, messagePlainText(block.text, block.textFormatted),
+    ...(block.questions || []).map(question => messagePlainText(question.text, question.formatted))));
   const block = visible.find(block => block.id === selected) || visible[0];
   const published = new Set(bot.published.map(item => item.id));
   const builder = '#builder/' + bot.id + (block ? '?' + new URLSearchParams({ block: block.id }) : '');
@@ -83,7 +84,7 @@ export function Quizzes({ data, bot, bots, setBot, change, notify }) {
             <Trophy size={18} /><span>{item.title}<small>{published.has(item.id) ? t(blockTypes[item.type]) : t('Чернетка')}</small></span><ChevronRight size={16} /></button>)}</div>
         </section>
         {block && <div className="stack">
-          <section className="panel"><PanelHeader title={block.title} detail={block.text}>
+          <section className="panel"><PanelHeader title={block.title} detail={messagePlainText(block.text, block.textFormatted)}>
             <div className="row-actions">
               {!published.has(block.id) && <Status value="draft" />}
               <a className="button secondary" href={builder}><Settings2 size={17} /> {t("Редагувати сценарій")}</a>

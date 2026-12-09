@@ -7,20 +7,14 @@ import { Attachment, MediaField } from './Media';
 import { BotSelect, Button, Confirm, Empty, Field, IconButton, Modal, PageHeader, Status } from './ui';
 import FlowCanvas, { blockIcons } from './FlowCanvas';
 import QuestionFields from './QuestionFields';
+import MessageField, { RenderMessage } from './MessageField';
+import { messagePlainText } from './message-format.js';
 import { arrangeBlocks, suggestCompactLayout } from './arrange-flow';
 import { attachmentsOf as attachments } from './flow-content';
 import { moveNode } from './flow-geometry';
 
 const loyaltyBlock = { id: loyaltyTarget, type: 'message', title: 'Винагороди за лояльність', questions: [], buttons: [] };
 
-function RenderMessage({ text = '', onLink }) {
-  const parts = text.split(/(\[[^\]\n]+\]\([^\s)]+\))/g);
-  return parts.map((part, i) => {
-    const match = part.match(/^\[([^\]]+)\]\((.+)\)$/);
-    const url = match && webUrl(match[2]);
-    return url ? <a key={i} href={url} target="_blank" rel="noreferrer" onClick={() => onLink(match[1])}>{match[1]}</a> : part;
-  });
-}
 function BlockInspector({ block, blocks, update, remove, notify, close }) {
   function patchButton(id, patch) {
     update({ buttons: block.buttons.map(button => button.id === id ? { ...button, ...patch } : button) });
@@ -35,14 +29,18 @@ function BlockInspector({ block, blocks, update, remove, notify, close }) {
     </div>
     {!block ? <Empty title={t("Оберіть блок")} description={t("Натисніть блок на полотні, щоб редагувати його.")} /> : <div className="inspector-body">
       <Field label={t("Назва блоку")}><input value={block.title} onChange={e => update({ title: e.target.value })} /></Field>
-      <Field label={t("Повідомлення")} help={t("Посилання у тексті має формат [назва](https://example.com).")}><textarea rows={4} value={block.text} onChange={e => update({ text: e.target.value })} /></Field>
+      <MessageField label={t('Повідомлення')} rows={4} value={block.text} formatted={block.textFormatted}
+        help={t('Посилання у тексті має формат [назва](https://example.com).')}
+        onChange={(text, textFormatted) => update({ text, textFormatted })} />
       <MediaField value={attachments(block)} onChange={assets => update({ assets })} notify={notify} />
       {block.type !== 'start' && <Field label={t("Команда Telegram")} help={t("Наприклад, /bonus.")}><input value={block.command} onChange={e => update({ command: e.target.value })} /></Field>}
       {block.type === 'quiz' && <QuestionFields questions={block.questions} onChange={questions => update({ questions })} notify={notify} />}
       {block.type === 'trivia' && <Field label={t("Правильні відповіді")} help={t("Варіанти можна розділити комами.")}><input value={block.answer} onChange={e => update({ answer: e.target.value })} /></Field>}
       {['quiz','trivia'].includes(block.type) && <>
-        <Field label={t("Після правильної відповіді")}><textarea rows={2} value={block.success} onChange={e => update({ success: e.target.value })} /></Field>
-        <Field label={t("Після помилки")}><textarea rows={2} value={block.failure} onChange={e => update({ failure: e.target.value })} /></Field>
+        <MessageField label={t('Після правильної відповіді')} rows={2} value={block.success} formatted={block.successFormatted}
+          onChange={(success, successFormatted) => update({ success, successFormatted })} />
+        <MessageField label={t('Після помилки')} rows={2} value={block.failure} formatted={block.failureFormatted}
+          onChange={(failure, failureFormatted) => update({ failure, failureFormatted })} />
         <Field label={t("Перехід після успіху")}><select value={block.successTarget || ''} onChange={e => update({ successTarget: e.target.value })}>
           <option value="">{t("Залишитися в блоці")}</option><option value={loyaltyTarget}>{t("Винагороди за лояльність")}</option>
           {blocks.filter(b => b.id !== block.id).map(b => <option value={b.id} key={b.id}>{b.title}</option>)}
@@ -51,6 +49,17 @@ function BlockInspector({ block, blocks, update, remove, notify, close }) {
         <label className="checkbox"><input type="checkbox" checked={block.returnToStart} onChange={e => update({ returnToStart: e.target.checked })} /> {t("Показати кнопку повернення на старт")}</label>
       </>}
       <div className="inspector-section"><h3>{t("Кнопки та переходи")}</h3></div>
+      <Field label={t('Розташування кнопок')} help={t('Кнопки з посиланнями відображаються під повідомленням.')}>
+        <select value={block.keyboardMode || 'reply'} onChange={event => update({ keyboardMode: event.target.value })}>
+          <option value="inline">{t('Під повідомленням (Inline)')}</option>
+          <option value="reply">{t('Клавіатура біля поля вводу')}</option>
+        </select>
+      </Field>
+      <Field label={t('Кнопок у рядку')}>
+        <select value={block.keyboardColumns || 2} onChange={event => update({ keyboardColumns: Number(event.target.value) })}>
+          {[1, 2, 3].map(columns => <option key={columns} value={columns}>{columns}</option>)}
+        </select>
+      </Field>
       {block.buttons.map((button, index) => <fieldset className="question" key={button.id}>
         <legend>{t("Кнопка")} {index + 1}</legend>
         <div className="inline-input"><input aria-label={t("Текст кнопки ") + (index + 1)} value={button.label} onChange={e => patchButton(button.id, { label: e.target.value })} />
@@ -88,8 +97,13 @@ export function TestChat({ bot, close, record, log, rewards, start = '', label =
   useEffect(() => { log?.(sessionId.current, [{ type: 'start', blockId: first.id, blockTitle: first.title }], initial.source); }, []);
 
   function chatMessages(node) {
-    const messages = [{ role: 'bot', text: node.id === loyaltyTarget ? rewards(bot.id) : node.text, assets: attachments(node) }];
-    if (node.type === 'quiz' && node.questions.length) messages.push({ role: 'bot', text: node.questions[0].text, assets: attachments(node.questions[0]) });
+    const messages = [{ role: 'bot', text: node.id === loyaltyTarget ? rewards(bot.id) : node.text,
+      formatted: node.textFormatted, assets: attachments(node) }];
+    if (node.type === 'quiz' && node.questions.length) {
+      const question = node.questions[0];
+      if (!node.text && !attachments(node).length) messages.pop();
+      messages.push({ role: 'bot', text: question.text, formatted: question.formatted, assets: attachments(question) });
+    }
     return messages;
   }
 
@@ -118,7 +132,7 @@ export function TestChat({ bot, close, record, log, rewards, start = '', label =
     if (!question || completed) return;
     const isCorrect = index === question.correct;
     const points = correct + Number(isCorrect);
-    const nextAnswers = [...answers, { question: question.text, answer: question.options[index], correct: isCorrect }];
+    const nextAnswers = [...answers, { question: messagePlainText(question.text, question.formatted), answer: question.options[index], correct: isCorrect }];
     setAnswers(nextAnswers);
     const nextQuestion = block.questions[questionIndex + 1];
     setCorrect(points);
@@ -126,11 +140,12 @@ export function TestChat({ bot, close, record, log, rewards, start = '', label =
     log?.(sessionId.current, [{ type: 'answer', blockId: block.id }], sessionSource.current);
     if (nextQuestion) {
       setQuestionIndex(questionIndex + 1);
-      messages.push({ role: 'bot', text: nextQuestion.text, assets: attachments(nextQuestion) });
+      messages.push({ role: 'bot', text: nextQuestion.text, formatted: nextQuestion.formatted, assets: attachments(nextQuestion) });
     } else {
       const success = points === block.questions.length;
       const code = record(block, success, Math.round(points / block.questions.length * 100), nextAnswers, Date.now() - startedAt.current);
-      messages.push({ role: 'bot', text: (success ? block.success : block.failure) + (code ? t("\nВаучер: ") + code : '') });
+      messages.push({ role: 'bot', text: success ? block.success : block.failure,
+        formatted: success ? block.successFormatted : block.failureFormatted, code });
       setCompleted(true);
     }
     setHistory(items => [...items, ...messages]);
@@ -150,36 +165,62 @@ export function TestChat({ bot, close, record, log, rewards, start = '', label =
       const command = bot.blocks.find(b => b.command.trim().replace(/^\//, '').toLowerCase() === text.slice(1).toLowerCase());
       if (command) { enter(command.id, text); return; }
     }
-    let response = t("Оберіть кнопку або введіть /start.");
+    let response = { role: 'bot', text: t("Оберіть кнопку або введіть /start.") };
     if (block.type === 'trivia' && !completed) {
       const allowed = block.answer.split(',').map(a => a.trim().toLocaleLowerCase('uk')).filter(Boolean);
       const success = allowed.includes(text.toLocaleLowerCase('uk'));
-      const code = record(block, success, success ? 100 : 0, [{ question: block.text, answer: text, correct: success }], Date.now() - startedAt.current);
-      response = (success ? block.success : block.failure) + (code ? t("\nВаучер: ") + code : '');
+      const answer = { question: messagePlainText(block.text, block.textFormatted), answer: text, correct: success };
+      const code = record(block, success, success ? 100 : 0, [answer], Date.now() - startedAt.current);
+      response = { role: 'bot', text: success ? block.success : block.failure,
+        formatted: success ? block.successFormatted : block.failureFormatted, code };
       if (success) setCompleted(true);
       log?.(sessionId.current, [{ type: 'answer', blockId: block.id }], sessionSource.current);
     }
-    setHistory(items => [...items, { role: 'me', text }, { role: 'bot', text: response }]);
+    setHistory(items => [...items, { role: 'me', text }, response]);
   }
+  const inlineMode = block.keyboardMode === 'inline';
+  const columns = [1, 2, 3].includes(block.keyboardColumns) ? block.keyboardColumns : 2;
+  const inline = [], keyboard = [];
+  const choices = inlineMode ? inline : keyboard;
+  const trackClick = (buttonId, buttonTitle) => log?.(sessionId.current,
+    [{ type: 'click', blockId: block.id, buttonId, buttonTitle }], sessionSource.current);
+  if (block.type === 'quiz' && !completed && question) {
+    choices.push(...question.options.map((option, index) => <Button key={'answer-' + index} onClick={() => answer(index)}>{option}</Button>));
+  }
+  for (const button of block.buttons) {
+    const url = button.target === 'url' && webUrl(button.url);
+    if (url) inline.push(<a className="button secondary" href={url} target="_blank" rel="noreferrer" key={button.id}
+      onClick={() => trackClick(button.id, button.label)}><Link2 size={15} />{button.label}</a>);
+    else choices.push(<Button key={button.id} disabled={!button.target || button.target === 'url'}
+      onClick={() => enter(button.target, button.label, { via: button })}>{button.label}</Button>);
+  }
+  if (visited.length) choices.push(<Button key="back" onClick={() => enter(visited.at(-1), t('Назад'), { back: true })}>{t('Назад')}</Button>);
+  if (completed && block.successTarget && (block.type === 'trivia' || correct === block.questions.length)) {
+    choices.push(<Button key="continue" onClick={() => enter(block.successTarget, t('Продовжити'))}>{t('Продовжити')}</Button>);
+  }
+  if (completed && block.returnToStart) choices.push(<Button key="start" icon={RotateCcw}
+    onClick={() => enter(startTarget('', bot.blocks).block.id, '/start', { source: sources[0] })}>{t('На старт')}</Button>);
+
+  function chatButtons(buttons, mode) {
+    if (!buttons.length) return null;
+    const label = t(mode === 'inline' ? 'Під повідомленням (Inline)' : 'Клавіатура біля поля вводу');
+    return <div className={'chat-buttons chat-buttons-' + mode} role="group" aria-label={label}
+      style={{ '--chat-columns': Math.min(columns, buttons.length) }}>{buttons}</div>;
+  }
+
   return <Modal title={t("Тестовий чат")} detail={bot.name + ' · ' + label} close={close}>
     <div className="chat"><div className="chat-history" ref={scroller} role="log" aria-label={t("Повідомлення чату")}>
-      {history.map((message, index) => <div className={'chat-message ' + message.role} key={index}>
-        {message.assets?.map((asset, i) => <Attachment key={asset.id || i} asset={asset} />)}
-        <RenderMessage text={message.text} onLink={label => log?.(sessionId.current,
-          [{ type: 'click', blockId: block.id, buttonId: 'text:' + block.id + ':' + label, buttonTitle: label }], sessionSource.current)} />
+      {history.map((message, index) => <div className={'chat-entry ' + message.role} key={index}>
+        <div className={'chat-message ' + message.role}>
+          {message.assets?.map((asset, i) => <Attachment key={asset.id || i} asset={asset} />)}
+          {message.role === 'bot' ? <RenderMessage text={message.text} formatted={message.formatted}
+            onLink={label => trackClick('text:' + block.id + ':' + label, label)} /> : message.text}
+          {message.code && <>{t("\nВаучер: ")}<code>{message.code}</code></>}
+        </div>
+        {index === history.length - 1 && chatButtons(inline, 'inline')}
       </div>)}
     </div>
-      <div className="chat-choices">
-        {block.type === 'quiz' && !completed && question?.options.map((option, index) => <Button key={index} onClick={() => answer(index)}>{option}</Button>)}
-        {block.buttons.map(button => button.target === 'url' && webUrl(button.url)
-          ? <a className="button secondary" href={webUrl(button.url)} target="_blank" rel="noreferrer" key={button.id} onClick={() => log?.(sessionId.current,
-            [{ type: 'click', blockId: block.id, buttonId: button.id, buttonTitle: button.label }], sessionSource.current)}><Link2 size={15} />{button.label}</a>
-          : <Button key={button.id} disabled={!button.target || button.target === 'url'} onClick={() => enter(button.target, button.label, { via: button })}>{button.label}</Button>)}
-        {visited.length > 0 && <Button onClick={() => enter(visited.at(-1), t("Назад"), { back: true })}>{t("Назад")}</Button>}
-        {completed && block.successTarget && (block.type === 'trivia' || correct === block.questions.length) &&
-          <Button onClick={() => enter(block.successTarget, t("Продовжити"))}>{t("Продовжити")}</Button>}
-        {completed && block.returnToStart && <Button onClick={() => enter(startTarget('', bot.blocks).block.id, '/start', { source: sources[0] })} icon={RotateCcw}>{t("На старт")}</Button>}
-      </div>
+      {chatButtons(keyboard, 'reply')}
       <form className="chat-input" onSubmit={send}><input aria-label={t("Повідомлення")} placeholder={t("Написати повідомлення")} value={input} onChange={e => setInput(e.target.value)} />
         <Button type="submit" variant="primary" icon={Send}>{t("Надіслати")}</Button></form>
     </div>

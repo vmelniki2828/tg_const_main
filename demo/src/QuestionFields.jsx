@@ -2,6 +2,7 @@ import React, { useId } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
 import { t } from './i18n.js';
 import { MediaField } from './Media';
+import MessageField from './MessageField';
 import { Button, IconButton } from './ui';
 import { attachmentsOf as attachments } from './flow-content';
 
@@ -15,8 +16,10 @@ export default function QuestionFields({ questions, onChange, notify, required =
   return <div className="question-list">
     {questions.map((question, index) => <fieldset key={index} className="question">
       <legend>{t("Запитання")} {index + 1}</legend>
-      <div className="inline-input"><input aria-label={t("Запитання ") + (index + 1)} required={required} value={question.text} onChange={e => change(index, { text: e.target.value })} />
-        {questions.length > 1 && <IconButton icon={Trash2} label={t("Видалити запитання")} onClick={() => onChange(questions.filter((_, n) => n !== index))} />}</div>
+      <MessageField label={t('Запитання ') + (index + 1)} rows={2} required={required} value={question.text} formatted={question.formatted}
+        onChange={(text, formatted) => change(index, { text, formatted })}
+        action={questions.length > 1 && <IconButton icon={Trash2} label={t('Видалити запитання')}
+          onClick={() => onChange(questions.filter((_, n) => n !== index))} />} />
       {question.options.map((option, oi) => <div className="option" key={oi}>
         <label className="correct-answer" title={t("Правильний варіант ") + (oi + 1)}>
           <input type="radio" name={group + '-' + index} aria-label={t("Правильний варіант ") + (oi + 1)}

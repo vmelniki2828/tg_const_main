@@ -6,7 +6,7 @@ import { availableBlockPosition, canvasGesture, clampZoom, flowBounds, moveNode,
   nodeHeader, nodeLink, nodeLinkInset, nodePreview, nodeSummary, nodeWidth, zoomAround } from './flow-geometry';
 import { connectedGroups, flowLinks } from './flow-links';
 import { flowConnections, flowPaths, loadFlowRouter, routeFlowLinks } from './flow-routing';
-import { blockAttachments } from './flow-content';
+import { blockAttachments, blockSummaryText } from './flow-content';
 import FlowBlockList from './FlowBlockList';
 import { AttachmentPreview } from './Media';
 import { Button, IconButton } from './ui';
@@ -41,7 +41,7 @@ function Node({ block, point, selected, positions, incoming, select, jump, move,
       <Icon size={16} /><span>{t(blockTypes[block.type])}</span><Grip size={16} />
     </button>
     <button type="button" className="node-body" aria-pressed={selected} onClick={edit}>
-      <strong>{block.title || t("Блок без назви")}</strong><span>{block.text || block.questions[0]?.text || t("Порожнє повідомлення")}</span>
+      <strong>{block.title || t("Блок без назви")}</strong><span>{blockSummaryText(block) || t("Порожнє повідомлення")}</span>
     </button>
     {media.length > 0 && <button className="node-media" type="button" onClick={edit}
       aria-label={t("Вкладення · ") + block.title}>
