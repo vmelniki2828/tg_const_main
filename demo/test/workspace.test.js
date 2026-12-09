@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import ExcelJS from 'exceljs';
+import { createDemo, periods, workbookBuffer } from '../src/data.js';
+import { advanceJobs, cancelJob, chatRewards, fillWinners, logChat, migrateDemo, newJob, prizeSlots, publishScenario, recordAttempt, setWinner, startTarget } from '../src/domain.js';
+import { makeDemoCredential, readWorkspace, saveWorkspace, validDemoPassword } from '../src/local-store.js';
+import { periodBounds, reportActivity, reportSheets } from '../src/reports.js';
+
+const now = Date.now();
+const workspace = () => migrateDemo(createDemo());
+
+test('existing workspaces keep their settings and attachments through migration and persistence', () => {
+  const legacy = createDemo();
+  legacy.bots[0].blocks[0].media = { name: 'legacy.png', url: 'data:image/png;base64,abc' };
+  legacy.bots[0].blocks[0].title = 'My draft';
+  const store = new Map();
+  const storage = { getItem: key => store.get(key), setItem: (key, value) => store.set(key, value) };
+  saveWorkspace(legacy, storage);
+  const state = readWorkspace(storage);
+  assert.equal(state.bots[0].blocks[0].title, 'My draft');
+  assert.deepEqual(state.bots[0].blocks[0].media, legacy.bots[0].blocks[0].media);
+  assert.deepEqual(state.bots[0].versions[0].blocks, legacy.bots[0].published);
+  assert.deepEqual(prizeSlots(state.giveaways[0].prizes).map(p => p.place), [1, 2, 3]);
+  assert.equal(migrateDemo(state), state);
+});
+
+test('loyalty resumes in batches and assigns at most one voucher per person and period', () => {
+  const state = workspace();
+  const botId = 'pulse';
+  state.codes = state.codes.filter(code => !code.usedBy);
+  const started = newJob(state, botId, null, 'manual', now, 'test');
+  assert.deepEqual(started.checks[botId].selected, periods.slice(0, 3));
+  const partial = advanceJobs(started, now, 5);
+  assert.equal(partial.checks[botId].checked, 5);
+  assert.equal(advanceJobs(cancelJob(partial, botId, now), now).checks[botId].checked, 5);
+  const done = advanceJobs(partial, now, 1000);
+  const result = done.checks[botId];
+  assert.equal(result.state, 'done');
+  assert.ok(result.issued > 0 && result.skipped > 0 && result.empty > 0);
+  const assigned = done.codes.filter(c => c.botId === botId && c.usedBy);
+  assert.equal(assigned.length, new Set(assigned.map(c => c.scope + '/' + c.usedBy)).size);
+  assert.ok(assigned.every(c => done.people.find(p => p.id === c.usedBy).subscribed));
+  assert.match(chatRewards(done, botId, assigned[0].usedBy), new RegExp(assigned[0].code));
+  const again = advanceJobs(newJob(done, botId, null, 'manual', now, 'repeat'), now, 1000);
+  assert.equal(again.checks[botId].issued, 0);
+  assert.equal(again.checks[botId].already, result.issued);
+  assert.equal(again.codes, done.codes);
+  assert.equal(again.bots, done.bots);
+  assert.equal(newJob(again, botId, periods.at(-1), 'manual', now, 'disabled'), again);
+});
+
+test('a paused subscription contributes only actual membership time before a loyalty sweep', () => {
+  const state = workspace();
+  const botId = 'pulse';
+  state.people = [{ id: 'member', botId, subscribed: false, loyaltyStartedAt: new Date(now - 172800000).toISOString(),
+    lastUnsubscribedAt: new Date(now - 90000000).toISOString(), pausedTime: 60000 }];
+  state.loyalty[botId].requires = false;
+  const checked = advanceJobs(newJob(state, botId, periods[1], 'manual', now, 'paused'), now);
+  assert.equal(checked.checks[botId].issued, 0);
+  assert.equal(checked.checks[botId].skipped, 1);
+  assert.equal(checked.codes, state.codes);
+});
+
+test('only active bots start automatic loyalty sweeps', () => {
+  const state = workspace();
+  state.loyalty.pulse.auto = true;
+  state.loyalty.orbit.auto = true;
+  state.bots.find(bot => bot.id === 'orbit').status = 'paused';
+  const next = advanceJobs(state, now);
+  assert.equal(next.checks.pulse.mode, 'auto');
+  assert.equal(next.checks.orbit, undefined);
+  assert.ok(next.loyalty.pulse.nextCheckAt > now);
+});
+
+test('publication validates transitions and keeps a detached history snapshot', () => {
+  const bot = workspace().bots[0];
+  bot.blocks[0].buttons[0].target = 'missing';
+  assert.throws(() => publishScenario(bot, now), /кнопки/);
+  bot.blocks[0].buttons[0].target = bot.blocks[1].id;
+  const publication = publishScenario(bot, now);
+  assert.equal(publication.revision, 2);
+  bot.blocks[0].title = 'New unsaved draft';
+  assert.notEqual(publication.versions[1].blocks[0].title, bot.blocks[0].title);
+  const { block, source } = startTarget('Instagram:pulse-trivia', publication.published);
+  assert.equal(block.id, 'pulse-trivia');
+  assert.equal(source, 'Instagram');
+  assert.equal(startTarget('newsletter:unknown', publication.published).block.type, 'start');
+  assert.equal(startTarget('newsletter:loyalty', publication.published).loyalty, true);
+});
+
+test('quiz retries reuse the issued voucher and reports reflect recorded events and time bounds', () => {
+  const actor = { id: 'test', name: 'Demo tester' };
+  const state = workspace();
+  const block = state.bots[0].blocks.find(b => b.type === 'quiz');
+  const progress = logChat(state, { botId: 'pulse', actor, sessionId: 'test-session', source: 'Test source', now, events: [
+    { type: 'start', blockId: 'pulse-start' }, { type: 'click', buttonId: 'test-click', buttonTitle: 'Real button' }, { type: 'enter', blockId: block.id },
+  ] });
+  const attempt = { actor, block, botId: 'pulse', id: 'try-1', now, elapsedMs: 5300, success: true, score: 100,
+    answers: [{ question: 'Question', answer: 'Answer', correct: true }] };
+  const first = recordAttempt(progress, attempt);
+  const repeat = recordAttempt(first.state, { ...attempt, id: 'try-2' });
+  assert.ok(first.code);
+  assert.equal(repeat.code, first.code);
+  assert.equal(repeat.state.codes.filter(code => code.usedBy === 'demo-tester-test').length, 1);
+  assert.equal(repeat.state.attempts[0].duration, 5);
+  const report = reportActivity(repeat.state, { botId: 'pulse', ...periodBounds(7) });
+  assert.ok(report.sources.some(row => row.source === 'Test source' && row.codes === 1 && row.quizzes === 2));
+  assert.equal(report.buttons.find(button => button.id === 'test-click').count, 1);
+  assert.equal(reportActivity(repeat.state, { botId: 'pulse', end: '2000-01-01' }).events.length, 0);
+});
+
+test('weighted lottery fills empty places without changing manual selections or duplicating winners', () => {
+  const giveaway = workspace().giveaways[0];
+  const chosen = giveaway.participants[0].id;
+  giveaway.winners = setWinner(giveaway, 1, chosen);
+  assert.throws(() => setWinner(giveaway, 2, chosen), /уже має приз/);
+  const drawn = fillWinners(giveaway, true, () => .999);
+  assert.equal(drawn[0].id, chosen);
+  assert.equal(drawn[1].id, giveaway.participants.at(-1).id);
+  assert.equal(new Set(drawn.map(w => w.id)).size, 3);
+  assert.throws(() => prizeSlots([...giveaway.prizes, { name: 'Overlap', from: 1, to: 2 }]), /кількох призах/);
+});
+
+test('local password verification uses the generated credential', async () => {
+  const password = 'demo-test-only-long';
+  const credential = await makeDemoCredential(password);
+  assert.notEqual(credential.digest, password);
+  assert.equal(await validDemoPassword(password, credential), true);
+  assert.equal(await validDemoPassword('incorrect-password', credential), false);
+  await assert.rejects(makeDemoCredential('short'), /12/);
+});
+
+test('the exported Excel workbook can be read with its sheets and numbers intact', async () => {
+  const report = reportActivity(workspace(), periodBounds(30));
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(await workbookBuffer(reportSheets(report)));
+  assert.equal(workbook.worksheets.length, 7);
+  assert.equal(workbook.getWorksheet('Огляд').getCell('B2').value, report.participants.length);
+  assert.ok(workbook.getWorksheet('Маршрути').rowCount > 1);
+});

@@ -1,0 +1,27 @@
+{
+  "name": "brandbot-demo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 4178 --strictPort",
+    "dev:workspace": "vite --mode workspace",
+    "test": "node --test",
+    "build": "vite build",
+    "build:workspace": "vite build --mode workspace",
+    "preview:workspace": "vite preview --mode workspace",
+    "preview": "vite preview --host 127.0.0.1 --port 4178 --strictPort"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.2.6",
+    "exceljs": "4.4.0",
+    "lucide-react": "^0.468.0",
+    "mongodb": "^6.21.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "recharts": "^2.15.4"
+  },
+  "devDependencies": {
+    "vite": "^6.4.1"
+  }
+}
