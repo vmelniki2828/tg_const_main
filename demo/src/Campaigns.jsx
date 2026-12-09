@@ -1,10 +1,12 @@
-import { locale, t } from './i18n.js';
+import { locale, messageError, t } from './i18n.js';
 import React, { useState } from 'react';
 import { CalendarDays, ChevronRight, Download, FileUp, Play, Plus, Search, Settings2, Square, Trash2, Trophy } from 'lucide-react';
 import { blockTypes, date, day, exportExcel, exportWorkbook, importCsv, number, periods, telegramHandle, uid } from './data';
 import { AUTO_CHECK_INTERVAL, cancelJob, newJob } from './domain';
 import { BotSelect, Button, Confirm, DataTable, Empty, Field, IconButton, PageHeader, PanelHeader, SectionTabs, Status } from './ui';
 import AttemptDetails from './AttemptDetails';
+import QuizDraftForm from './QuizDraftForm';
+import { createQuizDraft } from './quiz-draft.js';
 import { archiveHref } from './workspace-api';
 
 async function downloadReport(notify, name, headers, rows) {
@@ -78,9 +80,31 @@ export function Quizzes({ data, bot, bots, setBot, change, notify }) {
   const [search, setSearch] = useState('');
   const [outcome, setOutcome] = useState('all');
   const [detail, setDetail] = useState(null);
+  const [creating, setCreating] = useState(false);
   if (!bot) return <><PageHeader title={t("Квізи та вікторини")} /><Empty title={t("Спочатку створіть бота")} /></>;
   const blocks = [...new Map([...bot.published, ...bot.blocks].filter(block => block.type === type).map(block => [block.id, block])).values()];
   const block = blocks.find(block => block.id === selected) || blocks[0];
+  const published = new Set(bot.published.map(item => item.id));
+  const builder = '#builder/' + bot.id + (block ? '?' + new URLSearchParams({ block: block.id }) : '');
+  function saveQuiz(input) {
+    let quiz;
+    const changed = change(state => {
+      const current = state.bots.find(item => item.id === bot.id);
+      if (!current) throw messageError('Спочатку створіть бота');
+      const draft = createQuizDraft(current.blocks, input);
+      quiz = draft.quiz;
+      return { ...state, bots: state.bots.map(item => item === current ?
+        { ...current, blocks: draft.blocks, updated: day(0) } : item) };
+    }, 'Створено чернетку квізу · ' + input.title.trim());
+    if (!changed) throw messageError('Не вдалося створити чернетку квізу.');
+    setType('quiz');
+    setSelected(quiz.id);
+    setTab('results');
+    setSearch('');
+    setOutcome('all');
+    setCreating(false);
+    notify('Чернетку квізу створено');
+  }
   const results = block ? data.attempts.filter(attempt => attempt.botId === bot.id && attempt.blockId === block.id) : [];
   const success = results.filter(result => result.success).length;
   const filtered = results.filter(result => (result.name + ' ' + result.handle).toLowerCase().includes(search.toLowerCase())
@@ -98,20 +122,25 @@ export function Quizzes({ data, bot, bots, setBot, change, notify }) {
   }
   return <>
     <PageHeader title={t("Квізи та вікторини")} description={t("Результати проходження та ваучери для учасників.")}>
-      <BotSelect bots={bots} value={bot.id} onChange={setBot} /><Button icon={Download} disabled={!filtered.length} onClick={exportResults}>{t("Експорт Excel")}</Button>
+      <BotSelect bots={bots} value={bot.id} onChange={setBot} />
+      <Button icon={Download} disabled={!filtered.length} onClick={exportResults}>{t("Експорт Excel")}</Button>
+      <Button icon={Plus} variant="primary" onClick={() => setCreating(true)}>{t('Створити квіз')}</Button>
     </PageHeader>
     <SectionTabs values={[[ 'quiz',t("Квізи") ], [ 'trivia',t("Вікторини") ]]} value={type} onChange={setType} label={t("Тип інтерактиву")} />
-    {!block ? <section className="panel"><Empty title={t("У сценарії немає блоків цього типу")}><a className="button primary" href="#builder">{t("Відкрити конструктор")}</a></Empty></section> :
+    {!block ? <section className="panel"><Empty title={t("У сценарії немає блоків цього типу")}><a className="button secondary" href={builder}>{t("Відкрити конструктор")}</a></Empty></section> :
       <div className="feature-grid">
         <section className="panel">
           <PanelHeader title={type === 'quiz' ? t("Квізи бота") : t("Вікторини бота")} detail={blocks.length + t(" у сценарії")} />
           <div className="vertical-list">{blocks.map(item => <button key={item.id} type="button" aria-pressed={block.id === item.id} onClick={() => setSelected(item.id)}>
-            <Trophy size={18} /><span>{item.title}<small>{t(blockTypes[item.type])}</small></span><ChevronRight size={16} /></button>)}</div>
-          <div className="panel-inset"><a className="button secondary" href="#builder"><Settings2 size={17} /> {t("Редагувати сценарій")}</a></div>
+            <Trophy size={18} /><span>{item.title}<small>{published.has(item.id) ? t(blockTypes[item.type]) : t('Чернетка')}</small></span><ChevronRight size={16} /></button>)}</div>
         </section>
         <div className="stack">
           <section className="panel"><PanelHeader title={block.title} detail={block.text}>
-            {data.archive && <a className="button secondary" href={archiveHref(type === 'trivia' ? 'trivia' : 'attempts', bot.id, '', block.id)}>{t("Спроби в архіві")}</a>}
+            <div className="row-actions">
+              {!published.has(block.id) && <Status value="draft" />}
+              <a className="button secondary" href={builder}><Settings2 size={17} /> {t("Редагувати сценарій")}</a>
+              {data.archive && <a className="button secondary" href={archiveHref(type === 'trivia' ? 'trivia' : 'attempts', bot.id, '', block.id)}>{t("Спроби в архіві")}</a>}
+            </div>
           </PanelHeader>
             <div className="summary-strip">
               <div><small>{t("Спроби")}</small><strong>{number(results.length)}</strong></div>
@@ -132,6 +161,7 @@ export function Quizzes({ data, bot, bots, setBot, change, notify }) {
           {tab === 'codes' && <CodeInventory key={block.id} data={data} bot={bot} scope={block.id} change={change} notify={notify} />}
         </div>
       </div>}
+    {creating && <QuizDraftForm bot={bot} close={() => setCreating(false)} save={saveQuiz} notify={notify} />}
     {detail && <AttemptDetails attempt={detail} close={() => setDetail(null)} />}
   </>;
 }

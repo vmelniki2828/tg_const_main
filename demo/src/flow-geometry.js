@@ -51,6 +51,17 @@ export function flowNodeHeight(block) {
   return 2 + bodyHeight(block) + (count ? 2 * nodeLinkInset + nodeLink * count : 0);
 }
 
+export function availableBlockPosition(blocks, position, height) {
+  const point = { ...position };
+  for (const block of [...blocks].sort((a, b) => a.y - b.y)) {
+    const bottom = block.y + flowNodeHeight(block) + 12;
+    if (Math.abs(block.x - point.x) < nodeWidth + 12 && point.y < bottom && point.y + height > block.y) {
+      point.y = bottom;
+    }
+  }
+  return point;
+}
+
 export function flowOutputY(block, index) {
   return 1 + bodyHeight(block) + nodeLinkInset + nodeLink * (index + .5);
 }

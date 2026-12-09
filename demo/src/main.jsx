@@ -98,6 +98,7 @@ function App({ store, snapshot }) {
   const navToggle = useRef(null);
   const navClose = useRef(null);
   const page = location.page;
+  const focusBlock = page === 'builder' ? new URLSearchParams(location.query).get('block') : null;
   const activeSection = pages.find(item => item[0] === page);
   const actor = data.team.find(person => person.id === actorId && person.active);
   const bot = data.bots.find(item => item.id === botId) || data.bots[0];
@@ -161,6 +162,7 @@ function App({ store, snapshot }) {
       return item && next !== current ? { ...next, events: [item, ...next.events].slice(0, 80) } : next;
     });
     if (item && changed) setUnread(true);
+    return changed;
   }
   function updateBot(id, patch, event) {
     change(state => ({ ...state, bots: state.bots.map(item => item.id === id ? { ...item, ...patch, updated: day(0) } : item) }), event);
@@ -279,7 +281,7 @@ function App({ store, snapshot }) {
         {copiedWorkspace && ['analytics', 'quizzes', 'loyalty', 'giveaways'].includes(page) && <WorkspaceSample />}
         {page === 'overview' && <Dashboard data={data} period={period} setPeriod={setPeriod} newBot={() => setFormBot(null)} openBot={openBot} onActions={setActionBot} notify={notify} />}
         {page === 'bots' && <Bots data={data} newBot={() => setFormBot(null)} openBot={openBot} onActions={setActionBot} />}
-        {page === 'builder' && <Builder key={bot?.id} bot={bot} bots={data.bots} setBot={selectBot} update={updateBot} publish={savePublication} notify={notify} record={record} log={log} rewards={rewards}
+        {page === 'builder' && <Builder key={JSON.stringify([bot?.id, focusBlock])} focusBlock={focusBlock} bot={bot} bots={data.bots} setBot={selectBot} update={updateBot} publish={savePublication} notify={notify} record={record} log={log} rewards={rewards}
           navigation={<IconButton icon={Menu} label={t("Відкрити навігацію")} aria-controls="primary-sidebar" aria-expanded={menu}
             ref={navToggle} onClick={() => setMenu(true)} />} />}
         {page === 'quizzes' && <Quizzes key={bot?.id} data={data} bot={bot} bots={data.bots} setBot={selectBot} change={change} notify={notify} />}

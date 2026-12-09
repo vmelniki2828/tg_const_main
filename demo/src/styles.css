@@ -432,6 +432,18 @@ button.table-bot:hover strong { color: var(--primary-dark); text-decoration: und
   color: var(--ink); border: 1px solid #dfe7f3; border-radius: 16px; width: min(91vw, 490px); max-width: 91vw; max-height: 88vh;
   padding: 0; box-shadow: 0 20px 85px #101c4b50; background: white;
 }
+.correct-answer { display: grid; place-items: center; flex: none; min-width: 27px; min-height: 32px; cursor: pointer; }
+.quiz-draft-form .dialog-actions { position: sticky; bottom: 0; z-index: 1; background: white; }
+.quiz-draft-form :is(input:not([type="radio"], [type="file"]), select) { font-size: 1rem; }
+.quiz-draft-form .quiz-entry .checkbox { min-height: 32px; }
+@media (min-width: 600px) {
+  .quiz-draft-form .quiz-entry { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .quiz-draft-form .quiz-entry .field { grid-column: 1 / -1; }
+}
+@media (pointer: coarse) {
+  .quiz-draft-form :is(input:not([type="radio"], [type="file"]), select, .correct-answer, .quiz-entry .checkbox) { min-height: 48px; }
+  .quiz-draft-form .correct-answer { min-width: 44px; }
+}
 .dialog-wide { width: min(91vw, 690px); }
 dialog:modal { overscroll-behavior: contain; }
 dialog::backdrop { background: #111d38a0; backdrop-filter: blur(3px); overflow: hidden; overscroll-behavior: contain; }

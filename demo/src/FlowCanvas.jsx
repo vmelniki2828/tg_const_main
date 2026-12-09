@@ -2,7 +2,7 @@ import { t } from './i18n.js';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownRight, CirclePlay, Grip, Hand, Link2, LocateFixed, Maximize, MessageSquare, Minus, PanelRight, Plus, Shapes, Trophy, Undo2, Waypoints } from 'lucide-react';
 import { blockTypes } from './data';
-import { canvasGesture, clampZoom, flowBounds, flowNodeHeight, moveNode,
+import { availableBlockPosition, canvasGesture, clampZoom, flowBounds, moveNode,
   nodeHeader, nodeLink, nodeLinkInset, nodePreview, nodeSummary, nodeWidth, zoomAround } from './flow-geometry';
 import { connectedGroups, flowLinks } from './flow-links';
 import { flowConnections, flowPaths, loadFlowRouter, routeFlowLinks } from './flow-routing';
@@ -154,7 +154,7 @@ export default function FlowCanvas({
     applyCamera({ zoom: scale, left: (block.x + nodeWidth / 2) * scale - view.x,
       top: (block.y + 70) * scale - view.y });
   }, [applyCamera]);
-  const initial = useRef(blocks.find(block => block.type === 'start') || blocks[0]);
+  const initial = useRef(byId.get(selected) || blocks[0]);
   useLayoutEffect(() => { focusNode(initial.current, 1); }, [focusNode]);
   const lastView = useRef({ mode, layoutVersion });
   useLayoutEffect(() => {
@@ -262,13 +262,7 @@ export default function FlowCanvas({
     const view = viewport.current;
     const position = moveNode({ x: 0, y: 0 }, (view.scrollLeft + view.clientWidth / 2) / zoom - nodeWidth / 2,
       (view.scrollTop + view.clientHeight / 2) / zoom - 60);
-    for (const block of [...blocks].sort((a, b) => a.y - b.y)) {
-      const bottom = block.y + flowNodeHeight(block) + 12;
-      if (Math.abs(block.x - position.x) < nodeWidth + 12 && position.y < bottom && position.y + 97 > block.y) {
-        position.y = bottom;
-      }
-    }
-    add(position);
+    add(availableBlockPosition(blocks, position, 97));
   }
 
   return <section className="builder" aria-label={t("Конструктор сценарію")}>

@@ -6,6 +6,7 @@ import { loyaltyTarget, startTarget, webUrl } from './domain';
 import { Attachment, MediaField } from './Media';
 import { BotSelect, Button, Confirm, Empty, Field, IconButton, Modal, PageHeader, Status } from './ui';
 import FlowCanvas, { blockIcons } from './FlowCanvas';
+import QuestionFields from './QuestionFields';
 import { arrangeBlocks, suggestCompactLayout } from './arrange-flow';
 import { attachmentsOf as attachments } from './flow-content';
 import { moveNode } from './flow-geometry';
@@ -20,27 +21,6 @@ function RenderMessage({ text = '', onLink }) {
     return url ? <a key={i} href={url} target="_blank" rel="noreferrer" onClick={() => onLink(match[1])}>{match[1]}</a> : part;
   });
 }
-function QuestionFields({ questions, onChange, notify }) {
-  function change(index, patch) { onChange(questions.map((question, current) => current === index ? { ...question, ...patch } : question)); }
-  return <div className="question-list">
-    {questions.map((question, index) => <fieldset key={index} className="question">
-      <legend>{t("Запитання")} {index + 1}</legend>
-      <div className="inline-input"><input aria-label={t("Запитання ") + (index + 1)} value={question.text} onChange={e => change(index, { text: e.target.value })} />
-        {questions.length > 1 && <IconButton icon={Trash2} label={t("Видалити запитання")} onClick={() => onChange(questions.filter((_, n) => n !== index))} />}</div>
-      {question.options.map((option, oi) => <div className="option" key={oi}>
-        <input type="radio" name={'correct-' + index} aria-label={t("Правильний варіант ") + (oi + 1)} checked={question.correct === oi} onChange={() => change(index, { correct: oi })} />
-        <input aria-label={t("Варіант ") + (oi + 1)} value={option} onChange={e => change(index, { options: question.options.map((text, n) => n === oi ? e.target.value : text) })} />
-        {question.options.length > 2 && <IconButton icon={X} label={t("Видалити варіант")} onClick={() => change(index, {
-          options: question.options.filter((_, n) => n !== oi), correct: question.correct > oi ? question.correct - 1 : question.correct === oi ? 0 : question.correct,
-        })} />}
-      </div>)}
-      <Button icon={Plus} onClick={() => change(index, { options: [...question.options, 'Новий варіант'] })}>{t("Варіант відповіді")}</Button>
-      <MediaField label={t("Вкладення до запитання")} value={attachments(question)} onChange={assets => change(index, { assets })} notify={notify} />
-    </fieldset>)}
-    <Button icon={Plus} onClick={() => onChange([...questions, { text: 'Нове запитання', options: ['Так', 'Ні'], correct: 0 }])}>{t("Додати запитання")}</Button>
-  </div>;
-}
-
 function BlockInspector({ block, blocks, update, remove, notify, close }) {
   function patchButton(id, patch) {
     update({ buttons: block.buttons.map(button => button.id === id ? { ...button, ...patch } : button) });
@@ -206,13 +186,14 @@ export function TestChat({ bot, close, record, log, rewards, start = '', label =
   </Modal>;
 }
 
-export default function Builder({ bot, bots, setBot, update, publish, notify, record, log, rewards, navigation }) {
-  const [selected, setSelected] = useState(null);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+export default function Builder({ bot, bots, setBot, update, publish, notify, record, log, rewards, navigation, focusBlock }) {
+  const initialBlock = bot?.blocks.find(block => block.id === focusBlock);
+  const [selected, setSelected] = useState(initialBlock?.id ?? null);
+  const [inspectorOpen, setInspectorOpen] = useState(Boolean(initialBlock));
   const [preview, setPreview] = useState('');
   const [previewOptions, setPreviewOptions] = useState(false);
   const [source, setSource] = useState(sources[0]);
-  const [startBlock, setStartBlock] = useState('');
+  const [startBlock, setStartBlock] = useState(initialBlock?.id ?? '');
   const [versions, setVersions] = useState(false);
   const [deleteBlock, setDeleteBlock] = useState(false);
   const [add, setAdd] = useState(null);
