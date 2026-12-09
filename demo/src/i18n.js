@@ -1,16 +1,50 @@
 import english from './locales/en.js';
+import russian from './locales/ru.js';
 
 const preferenceKey = 'brandbot.interface-language';
+const cookiePrefix = preferenceKey + '=';
+const preferenceMaxAge = 365 * 24 * 60 * 60;
+
 export const languages = {
   uk: { name: 'Українська', locale: 'uk-UA', messages: {} },
   en: { name: 'English', locale: 'en-US', messages: english },
+  ru: { name: 'Русский', locale: 'ru-RU', messages: russian },
 };
 
-function preferredLanguage() {
+function languageCookie() {
+  const entry = document.cookie.split(';').map(cookie => cookie.trim())
+    .find(cookie => cookie.startsWith(cookiePrefix));
+  const value = entry?.slice(cookiePrefix.length);
+  return Object.hasOwn(languages, value) ? value : undefined;
+}
+
+function saveLanguage(next) {
+  if (typeof document === 'undefined') return;
+  const secure = location.protocol === 'https:' ? '; Secure' : '';
   try {
-    const saved = globalThis.localStorage?.getItem(preferenceKey);
-    if (Object.hasOwn(languages, saved)) return saved;
-  } catch { /* The default works when storage is unavailable. */ }
+    document.cookie = cookiePrefix + next + '; Path=/; Max-Age=' + preferenceMaxAge + '; SameSite=Lax' + secure;
+    if (languageCookie() === next) globalThis.localStorage?.removeItem(preferenceKey);
+  } catch { /* Keep the active language if browser storage is unavailable. */ }
+}
+
+function preferredLanguage() {
+  if (typeof document === 'undefined') return 'uk';
+  try {
+    const saved = languageCookie();
+    if (saved) return saved;
+
+    // Migrate an explicit choice from the previous localStorage implementation.
+    const previous = globalThis.localStorage?.getItem(preferenceKey);
+    if (Object.hasOwn(languages, previous)) {
+      saveLanguage(previous);
+      return previous;
+    }
+  } catch { /* Browser language settings still work without storage. */ }
+
+  for (const tag of [...(navigator.languages ?? []), navigator.language]) {
+    const code = tag?.split('-')[0].toLowerCase();
+    if (Object.hasOwn(languages, code)) return code;
+  }
   return 'uk';
 }
 
@@ -27,9 +61,10 @@ export function subscribeLanguage(listener) {
 }
 
 export function setLanguage(next) {
-  if (next === language || !Object.hasOwn(languages, next)) return;
+  if (!Object.hasOwn(languages, next)) return;
+  saveLanguage(next);
+  if (next === language) return;
   language = next;
-  try { globalThis.localStorage?.setItem(preferenceKey, next); } catch { /* Use the new language for this session. */ }
   listeners.forEach(listener => listener());
 }
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { date, number, periods, sources } from '../src/data.js';
-import { errorText, eventTitle, getLanguage, messageError, setLanguage, subscribeLanguage, t } from '../src/i18n.js';
+import { errorText, eventTitle, getLanguage, languages, messageError, setLanguage, subscribeLanguage, t } from '../src/i18n.js';
 
 test('switching the interface language translates labels and formatting while preserving data keys', () => {
   const initial = getLanguage();
@@ -27,11 +27,29 @@ test('switching the interface language translates labels and formatting while pr
     assert.equal(date('2026-05-13T12:00:00Z'), 'May 13');
     assert.equal(number(1234), '1,234');
 
+    setLanguage('ru');
+    assert.equal(t(period), '1 минута');
+    assert.equal(t('Блоків у списку — {shown} з {total}', { shown: 2, total: 4 }), 'Блоков в списке — 2 из 4');
+    assert.equal(errorText(error), 'Место 2 указано в нескольких призах.');
+    assert.equal(eventTitle('Створено бота · Бот «Тест»'), 'Создан бот · Бот «Тест»');
+    assert.equal(date('2026-05-13T12:00:00Z'), '13 мая');
+
     setLanguage('unsupported');
-    assert.equal(getLanguage(), 'en');
-    assert.equal(updates.at(-1), 'en');
+    assert.equal(getLanguage(), 'ru');
+    assert.equal(updates.at(-1), 'ru');
   } finally {
     unsubscribe();
     setLanguage(initial);
+  }
+});
+
+test('the Russian catalog covers the same interface messages and parameters as English', () => {
+  const english = languages.en.messages;
+  const russian = languages.ru.messages;
+  assert.deepEqual(Object.keys(russian).sort(), Object.keys(english).sort());
+  const parameters = message => [...message.matchAll(/\{(\w+)\}/g)].map(match => match[1]).sort();
+  for (const [key, message] of Object.entries(russian)) {
+    assert.ok(message.trim(), key);
+    assert.deepEqual(parameters(message), parameters(english[key]), key);
   }
 });
