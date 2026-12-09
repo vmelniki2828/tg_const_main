@@ -6,7 +6,8 @@ const models = require('../models');
 const { createLoyaltyService, effectiveTime, normalizeChannel } = require('../loyaltyService');
 const { createLoyaltyJobs, registerLoyaltyJobRoutes } = require('../loyaltyJobs');
 const { createLoyaltySweep } = require('../loyaltySweep');
-const { User, Bot, Loyalty, LoyaltyConfig, LoyaltyPromoCode, LoyaltyCheckJob } = models;
+const { claimQuizPromoCode } = require('../quizPromoCodes');
+const { User, Bot, Loyalty, LoyaltyConfig, LoyaltyPromoCode, LoyaltyCheckJob, PromoCode } = models;
 const now = Date.UTC(2026, 9, 30);
 const config = { isEnabled: true, messages: { '1m': { enabled: true } }, channelSettings: { isRequired: false } };
 let mongo;
@@ -28,6 +29,20 @@ beforeEach(async () => {
     if (membership instanceof Error) throw membership;
     return membership;
   } }) });
+});
+
+test('concurrent quiz and trivia claims reuse one code per user and never share it with another', async () => {
+  await PromoCode.create([
+    { botId: 'b', quizId: 'q', code: 'first' },
+    { botId: 'b', quizId: 'q', code: 'second' },
+    { botId: 'b', quizId: 'trivia', code: 'legacy', activated: true, activatedBy: 1 }
+  ]);
+  const repeated = await Promise.all([1, 1, 1].map(userId => claimQuizPromoCode('b', 'q', userId)));
+  assert.deepEqual(repeated, ['first', 'first', 'first']);
+  const competing = await Promise.all([2, 3].map(userId => claimQuizPromoCode('b', 'q', userId)));
+  assert.deepEqual(competing.filter(Boolean), ['second']);
+  assert.equal(await claimQuizPromoCode('b', 'trivia', 1), 'legacy');
+  assert.equal(await PromoCode.countDocuments({ botId: 'b', quizId: 'q', activated: true }), 2);
 });
 async function user(id = 1, values = {}) {
   return (await User.create({ botId: 'b', userId: id, isSubscribed: true,

@@ -1,8 +1,15 @@
+x-bounded-logs: &bounded-logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   # MongoDB сервис
   mongodb:
     image: mongo:7.0
     container_name: tg_const_mongodb
+    logging: *bounded-logs
     expose:
       - "27017"
     environment:
@@ -36,11 +43,7 @@ services:
     dns:
       - 1.1.1.1
       - 8.8.8.8
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "5"
+    logging: *bounded-logs
     expose:
       - "3001"
     environment:
@@ -77,9 +80,10 @@ services:
 
   # Frontend сервис
   frontend:
+    logging: *bounded-logs
     build:
-      context: ./frontend
-      dockerfile: ../Dockerfile.frontend.simple
+      context: .
+      dockerfile: Dockerfile.frontend.simple
     expose:
       - "3000"
     depends_on:
@@ -97,6 +101,7 @@ services:
   # Nginx для проксирования
   nginx:
     image: nginx:1.30.6-alpine
+    logging: *bounded-logs
     ports:
       - "80:80"
       - "443:443"

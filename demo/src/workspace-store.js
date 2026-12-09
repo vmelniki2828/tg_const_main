@@ -40,7 +40,9 @@ export function createRemoteWorkspace({ api = workspaceApi, delay = 500 } = {}) 
   let pending = {};
   let timer;
   let writing = false;
+  let currentWrite;
   let loading = false;
+  let committing = false;
 
   function stopTimer() {
     clearTimeout(timer);
@@ -52,13 +54,18 @@ export function createRemoteWorkspace({ api = workspaceApi, delay = 500 } = {}) 
     timer = setTimeout(flush, delay);
   }
 
-  async function flush() {
+  function flush() {
     stopTimer();
     if (loading || writing || store.getSnapshot().save === 'conflict' || !Object.keys(pending).length) return;
     writing = true;
     const changes = pending;
     pending = {};
     store.update({ save: 'saving' });
+    currentWrite = write(changes);
+    return currentWrite;
+  }
+
+  async function write(changes) {
     try {
       const response = await api.save(changes, revision);
       confirmRevision(response.revision);
@@ -75,15 +82,14 @@ export function createRemoteWorkspace({ api = workspaceApi, delay = 500 } = {}) 
   }
 
   async function replace(read, phase, signal) {
-    if (loading || writing) return false;
+    if (loading || writing || committing) return false;
     stopTimer();
     loading = true;
     store.update({ phase, requestError: false });
     try {
       const next = await read();
       if (signal?.aborted) return false;
-      confirmRevision(next.revision);
-      if (next.data?.schemaVersion !== 2 || !Array.isArray(next.data.bots)) throw new Error('Unexpected workspace response');
+      confirmWorkspace(next);
       revision = next.revision;
       pending = {};
       store.update({ state: next.data, phase: 'ready', save: 'saved' });
@@ -102,14 +108,45 @@ export function createRemoteWorkspace({ api = workspaceApi, delay = 500 } = {}) 
     }
   }
 
+  async function settle() {
+    while (writing || Object.keys(pending).length) {
+      const { save } = store.getSnapshot();
+      if (loading || save === 'conflict' || save === 'save-error') return false;
+      await (writing ? currentWrite : flush());
+    }
+    return !loading && store.getSnapshot().save === 'saved';
+  }
+
+  async function commit(operation) {
+    if (loading || committing) return false;
+    committing = true;
+    store.update({ committing: true });
+    try {
+      if (!await settle()) return false;
+      const next = await operation(revision);
+      confirmWorkspace(next);
+      revision = next.revision;
+      store.update({ state: next.data, save: 'saved' });
+      return true;
+    } catch (error) {
+      if (error.status === 409) store.update({ save: 'conflict' });
+      throw error;
+    } finally {
+      committing = false;
+      store.update({ committing: false });
+    }
+  }
+
   return {
     ...store,
     load: signal => replace(() => api.load(signal), 'loading', signal),
     reset: () => store.getSnapshot().save === 'saved' && replace(() => api.reset(revision), 'resetting'),
     retry: flush,
+    settle,
+    commit,
     change(updater) {
       const { state, save } = store.getSnapshot();
-      if (!state || loading) return false;
+      if (!state || loading || committing) return false;
       const next = updater(state);
       if (next === state) return false;
       const changes = Object.entries(next).filter(([key, value]) => value !== state[key]);
@@ -120,6 +157,11 @@ export function createRemoteWorkspace({ api = workspaceApi, delay = 500 } = {}) 
       return true;
     },
   };
+}
+
+function confirmWorkspace(next) {
+  confirmRevision(next.revision);
+  if (next.data?.schemaVersion !== 2 || !Array.isArray(next.data.bots)) throw new Error('Unexpected workspace response');
 }
 
 function confirmRevision(revision) {

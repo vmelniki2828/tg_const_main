@@ -67,9 +67,11 @@ const FlowEditor = forwardRef(({ botId }, ref) => {
 
   // Экспортируем методы через ref
   useImperativeHandle(ref, () => ({
-    getFlowData: () => ({
+    getFlowData: () => isLoading || error ? null : ({
       blocks,
-      connections
+      connections,
+      pan,
+      scale
     }),
     getState: () => {
       const state = {

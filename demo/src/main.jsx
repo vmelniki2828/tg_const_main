@@ -17,11 +17,12 @@ import { BotMark, Brand, Button, Confirm, Empty, IconButton, Modal } from './ui'
 import { advanceJobs, chatRewards, logChat, migrateDemo, publishScenario, recordAttempt, removeDraftBlocks } from './domain';
 import { activeScenario, setBlocksArchived } from './campaign-archive.js';
 import { clearAssets, readProfile, saveProfile } from './local-store';
-import { copiedWorkspace } from './workspace-mode';
+import { copiedWorkspace, productionStudio } from './workspace-mode';
 import { createBrowserWorkspace, createRemoteWorkspace } from './workspace-store';
 import { WorkspaceSample, WorkspaceScreen, WorkspaceStatus } from './WorkspaceScreens';
 
 const Archive = lazy(() => import('./Archive'));
+const Studio = lazy(() => import('./Studio'));
 
 const platformPages = [
   ['overview', 'Огляд', LayoutDashboard], ['bots', 'Мої боти', Bot], ['builder', 'Конструктор', Waypoints],
@@ -175,7 +176,7 @@ function App({ store, snapshot }) {
     }, event);
   }
   function updateBot(id, patch, event) {
-    return changeBot(id, current => ({ ...current, ...patch, updated: day(0) }), event);
+    return changeBot(id, current => ({ ...current, ...(typeof patch === 'function' ? patch(current) : patch), updated: day(0) }), event);
   }
   function setBlockArchive(id, blocks, archived) {
     const now = Date.now();
@@ -365,4 +366,6 @@ function App({ store, snapshot }) {
   </div>;
 }
 
-createRoot(document.getElementById('root')).render(<WorkspaceApp />);
+createRoot(document.getElementById('root')).render(productionStudio
+  ? <Suspense fallback={<p role="status">{t('Завантажуємо конструктор…')}</p>}><Studio /></Suspense>
+  : <WorkspaceApp />);

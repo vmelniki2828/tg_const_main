@@ -8,7 +8,7 @@
     "dev": "nodemon --config nodemon.json server.js",
     "dev:local": "node scripts/dev-local.js",
     "auth:bootstrap": "node scripts/bootstrap-superadmin.js",
-    "test": "node --test test/loyalty.test.js test/botLifecycle.test.js test/adminAuth.test.js"
+    "test": "node --test test/loyalty.test.js test/botLifecycle.test.js test/adminAuth.test.js test/studioRoutes.test.js test/telegramScenario.test.js"
   },
   "keywords": [],
   "author": "",

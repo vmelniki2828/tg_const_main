@@ -61,3 +61,32 @@ test('retry reuses pending changes and a revision conflict requires reloading th
   assert.equal(store.getSnapshot().state.bots[0].name, 'Imported');
   assert.equal(store.getSnapshot().save, 'saved');
 });
+
+test('publication waits for in-flight and queued draft writes and does not overwrite new edits', async () => {
+  const { promise, resolve } = Promise.withResolvers();
+  const saves = [];
+  const store = createStore({
+    load: async () => ({ data: imported, revision: 3 }),
+    save: (changes, revision) => {
+      saves.push([changes.bots[0].name, revision]);
+      return saves.length === 1 ? promise : Promise.resolve({ revision: revision + 1 });
+    },
+  });
+  await store.load();
+  saveName(store, 'First');
+  const first = store.retry();
+  saveName(store, 'Latest');
+  let publishedRevision;
+  const publication = store.commit(async revision => {
+    publishedRevision = revision;
+    return { data: { ...imported, bots: [{ id: 'imported', name: 'Latest' }] }, revision: revision + 1 };
+  });
+  assert.equal(publishedRevision, undefined);
+  assert.equal(saveName(store, 'Late edit during publication'), false);
+  resolve({ revision: 4 });
+  await first;
+  assert.equal(await publication, true);
+  assert.deepEqual(saves, [['First', 3], ['Latest', 4]]);
+  assert.equal(publishedRevision, 5);
+  assert.equal(store.getSnapshot().state.bots[0].name, 'Latest');
+});

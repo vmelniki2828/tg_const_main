@@ -1,0 +1,6 @@
+[Unit]
+Description=Rotate and limit Brandbot host MongoDB logs
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/brandbot-log-retention

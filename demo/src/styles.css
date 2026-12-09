@@ -314,6 +314,8 @@ button.table-bot:hover strong { color: var(--primary-dark); text-decoration: und
 }
 .shell-editor .shell-body { position: relative; display: flex; flex-direction: column; min-height: 0; height: 100%; }
 .editor-main.main { display: flex; flex: 1; min-height: 0; max-width: none; margin: 0; padding: 0; overflow: hidden; }
+.studio-shell { display: flex; flex-direction: column; height: 100dvh; min-height: 0; }
+.studio-publication-status { padding: 8px 12px; background: #edf3ff; color: #28427a; }
 .shell-editor .sidebar:not(.mobile-open) { width: var(--editor-rail); }
 .shell-editor .sidebar:not(.mobile-open) :is(.brand > span + span, .workspace-selector, .sidebar-nav p, .sidebar-nav a span,
   .sidebar-nav a small, .profile > span + span, .profile > svg) { display: none; }

@@ -1,0 +1,9 @@
+[Unit]
+Description=Check Brandbot host MongoDB log size every minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

@@ -1,5 +1,11 @@
 const { Telegraf } = require('telegraf');
-const { Bot, User, QuizStats, TriviaStats, PromoCode, Loyalty, LoyaltyConfig, LoyaltyPromoCode } = require('./models');
+const path = require('node:path');
+const {
+  callbackMatches, createStudioRuntime, escapeTelegramHtml,
+  formatLegacyMessage: formatMessageWithMarkdownLinksToHtml, sendTelegramMessage,
+} = require('./telegramScenario');
+const { Bot, User, QuizStats, TriviaStats, Loyalty, LoyaltyConfig, LoyaltyPromoCode } = require('./models');
+const { claimQuizPromoCode } = require('./quizPromoCodes');
 const {
   trackActiveUser,
   trackStartCommand,
@@ -21,7 +27,7 @@ const mongoOptions = {
 // чтобы большой editorState не превышал системный лимит размера argv (E2BIG).
 const [botId] = process.argv.slice(2);
 
-if (!botId) {
+if (require.main === module && !botId) {
   console.error('Missing required argument: botId');
   process.exit(1);
 }
@@ -43,322 +49,37 @@ async function connectToMongo() {
   }
 }
 
-const mongoReady = connectToMongo();
-
 // Кэш для промокодов
 const promoCodeCache = new Map();
 
-/** Экранирование текста для Telegram HTML */
-function escapeTelegramHtml(s) {
-  return String(s)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
-function escapeTelegramHref(s) {
-  return String(s)
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;');
-}
-
-/**
- * Ссылки: [видимый текст](url). URL можно без https:// — добавится автоматически.
- * Остальной текст экранируется как HTML.
- */
-function formatMessageWithMarkdownLinksToHtml(text) {
-  if (text == null || text === '') return '';
-  const str = String(text);
-  const linkRe = /\[([^\]]*)\]\(([^)]+)\)/g;
-  let out = '';
-  let last = 0;
-  let m;
-  while ((m = linkRe.exec(str)) !== null) {
-    out += escapeTelegramHtml(str.slice(last, m.index));
-    const hrefRaw = m[2].trim();
-    let href = hrefRaw;
-    if (!/^https?:\/\//i.test(href)) {
-      if (/^javascript:/i.test(href) || /^data:/i.test(href)) {
-        out += escapeTelegramHtml(m[0]);
-        last = m.index + m[0].length;
-        continue;
-      }
-      href = 'https://' + href;
-    }
-    out += '<a href="' + escapeTelegramHref(href) + '">' + escapeTelegramHtml(m[1]) + '</a>';
-    last = m.index + m[0].length;
-  }
-  out += escapeTelegramHtml(str.slice(last));
-  return out;
-}
-
-// Функция для отправки медиафайлов (оптимизированная)
-async function sendMediaMessage(ctx, message, mediaFiles, keyboard, inlineKeyboard = []) {
-  const fs = require('fs');
-  const path = require('path');
-  const htmlMessage = formatMessageWithMarkdownLinksToHtml(message || '');
-  const parseModeHtml = { parse_mode: 'HTML' };
-
-  console.log(`🔍 DEBUG: sendMediaMessage called with:`);
-  const msgPreview = String(message || '');
-  console.log(`  - message: ${msgPreview.length > 50 ? msgPreview.substring(0, 50) + '...' : msgPreview}`);
-  console.log(`  - mediaFiles: ${mediaFiles ? mediaFiles.length : 0} files`);
-  console.log(`  - keyboard: ${keyboard.length} rows`);
-  console.log(`  - inlineKeyboard: ${inlineKeyboard.length} rows`);
-  
+async function sendWithTimeout(operation, milliseconds) {
+  let timer;
   try {
-    // Проверяем, что mediaFiles существует и не пустой
-    if (!mediaFiles || !Array.isArray(mediaFiles) || mediaFiles.length === 0) {
-      console.log(`🔍 DEBUG: No media files, sending text only`);
-      // Если нет медиафайлов, отправляем только текст
-      const replyMarkup = {};
-      if (keyboard.length > 0) {
-        replyMarkup.keyboard = keyboard;
-        replyMarkup.resize_keyboard = true;
-      }
-      if (inlineKeyboard.length > 0) {
-        replyMarkup.inline_keyboard = inlineKeyboard;
-      }
-      
-      console.log(`🔍 DEBUG: Sending text message with reply markup:`, JSON.stringify(replyMarkup));
-      
-      // Добавляем timeout для отправки сообщения
-      const sendPromise = ctx.reply(htmlMessage, {
-        reply_markup: Object.keys(replyMarkup).length > 0 ? replyMarkup : undefined,
-        ...parseModeHtml
-      });
-      
-      // Timeout 10 секунд
-      const timeoutPromise = new Promise((_, reject) => {
-        setTimeout(() => reject(new Error('Message send timeout')), 10000);
-      });
-      
-      await Promise.race([sendPromise, timeoutPromise]);
-      console.log(`🔍 DEBUG: Text message sent successfully`);
-      return;
-    }
+    return await Promise.race([
+      operation(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Telegram send timeout')), milliseconds);
+        timer.unref();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
-    // Если есть только один медиафайл
-    if (mediaFiles.length === 1) {
-      console.log(`🔍 DEBUG: Single media file detected`);
-      const media = mediaFiles[0];
-      const filePath = path.join(__dirname, 'uploads', media.filename);
-      
-      console.log(`🔍 DEBUG: Media file path: ${filePath}`);
-      console.log(`🔍 DEBUG: File exists: ${fs.existsSync(filePath)}`);
-      
-      // Проверяем существование файла
-      if (!fs.existsSync(filePath)) {
-        console.log(`🔍 DEBUG: Media file not found, sending text only`);
-        const replyMarkup = {};
-        if (keyboard.length > 0) {
-          replyMarkup.keyboard = keyboard;
-          replyMarkup.resize_keyboard = true;
-        }
-        if (inlineKeyboard.length > 0) {
-          replyMarkup.inline_keyboard = inlineKeyboard;
-        }
-        
-        console.log(`🔍 DEBUG: Sending fallback text message`);
-        
-        // Добавляем timeout для отправки сообщения
-        const sendPromise = ctx.reply(htmlMessage, {
-          reply_markup: Object.keys(replyMarkup).length > 0 ? replyMarkup : undefined,
-          ...parseModeHtml
-        });
-        
-        // Timeout 10 секунд
-        const timeoutPromise = new Promise((_, reject) => {
-          setTimeout(() => reject(new Error('Message send timeout')), 10000);
-        });
-        
-        await Promise.race([sendPromise, timeoutPromise]);
-        console.log(`🔍 DEBUG: Fallback text message sent successfully`);
-        return;
-      }
-
-      const replyMarkup = {};
-      if (keyboard.length > 0) {
-        replyMarkup.keyboard = keyboard;
-        replyMarkup.resize_keyboard = true;
-      }
-      if (inlineKeyboard.length > 0) {
-        replyMarkup.inline_keyboard = inlineKeyboard;
-      }
-
-      const options = {
-        caption: htmlMessage,
-        reply_markup: Object.keys(replyMarkup).length > 0 ? replyMarkup : undefined,
-        ...parseModeHtml
-      };
-
-      console.log(`🔍 DEBUG: Sending media with options:`, JSON.stringify(options));
-
-      // Добавляем timeout для отправки медиа
-      const sendMediaPromise = (async () => {
-        // Определяем тип медиа и отправляем соответствующим методом
-        if (media.mimetype.startsWith('image/')) {
-          console.log(`🔍 DEBUG: Sending as photo`);
-          return await ctx.replyWithPhoto({ source: filePath }, options);
-        } else if (media.mimetype.startsWith('video/')) {
-          console.log(`🔍 DEBUG: Sending as video`);
-          return await ctx.replyWithVideo({ source: filePath }, options);
-        } else if (media.mimetype.startsWith('audio/')) {
-          console.log(`🔍 DEBUG: Sending as audio`);
-          return await ctx.replyWithAudio({ source: filePath }, options);
-        } else if (media.mimetype.startsWith('application/')) {
-          console.log(`🔍 DEBUG: Sending as document`);
-          return await ctx.replyWithDocument({ source: filePath }, options);
-        } else {
-          console.log(`🔍 DEBUG: Sending as document (fallback)`);
-          return await ctx.replyWithDocument({ source: filePath }, options);
-        }
-      })();
-      
-      // Timeout 15 секунд для медиа
-      const timeoutPromise = new Promise((_, reject) => {
-        setTimeout(() => reject(new Error('Media send timeout')), 15000);
-      });
-      
-      await Promise.race([sendMediaPromise, timeoutPromise]);
-      console.log(`🔍 DEBUG: Media message sent successfully`);
-    } else {
-      console.log(`🔍 DEBUG: Multiple media files detected`);
-      // Множественные медиафайлы
-      const mediaGroup = [];
-      const validFiles = [];
-      
-      for (const media of mediaFiles) {
-        const filePath = path.join(__dirname, 'uploads', media.filename);
-        console.log(`🔍 DEBUG: Checking media file: ${filePath} (exists: ${fs.existsSync(filePath)})`);
-        if (fs.existsSync(filePath)) {
-          validFiles.push({ ...media, filePath });
-        }
-      }
-      
-      console.log(`🔍 DEBUG: Valid files found: ${validFiles.length}`);
-      
-      if (validFiles.length === 0) {
-        console.log(`🔍 DEBUG: No valid media files, sending text only`);
-        const replyMarkup = {};
-        if (keyboard.length > 0) {
-          replyMarkup.keyboard = keyboard;
-          replyMarkup.resize_keyboard = true;
-        }
-        if (inlineKeyboard.length > 0) {
-          replyMarkup.inline_keyboard = inlineKeyboard;
-        }
-        
-        // Добавляем timeout для отправки сообщения
-        const sendPromise = ctx.reply(htmlMessage, {
-          reply_markup: Object.keys(replyMarkup).length > 0 ? replyMarkup : undefined,
-          ...parseModeHtml
-        });
-        
-        // Timeout 10 секунд
-        const timeoutPromise = new Promise((_, reject) => {
-          setTimeout(() => reject(new Error('Message send timeout')), 10000);
-        });
-        
-        await Promise.race([sendPromise, timeoutPromise]);
-        console.log(`🔍 DEBUG: Fallback text message sent successfully`);
-        return;
-      }
-      
-      // Добавляем медиафайлы в группу
-      for (const media of validFiles) {
-        const mediaInput = { source: media.filePath };
-        
-        if (media.mimetype.startsWith('image/')) {
-          mediaGroup.push({ type: 'photo', media: mediaInput });
-        } else if (media.mimetype.startsWith('video/')) {
-          mediaGroup.push({ type: 'video', media: mediaInput });
-        } else if (media.mimetype.startsWith('audio/')) {
-          mediaGroup.push({ type: 'audio', media: mediaInput });
-        } else {
-          mediaGroup.push({ type: 'document', media: mediaInput });
-        }
-      }
-      
-      const replyMarkup = {};
-      if (keyboard.length > 0) {
-        replyMarkup.keyboard = keyboard;
-        replyMarkup.resize_keyboard = true;
-      }
-      if (inlineKeyboard.length > 0) {
-        replyMarkup.inline_keyboard = inlineKeyboard;
-      }
-      
-      console.log(`🔍 DEBUG: Sending media group with ${mediaGroup.length} files`);
-      
-      // Подпись и parse_mode только на первом элементе альбома (требование Telegram API)
-      const mediaGroupWithCaption =
-        htmlMessage !== ''
-          ? mediaGroup.map((item, i) =>
-              i === 0 ? { ...item, caption: htmlMessage, ...parseModeHtml } : item
-            )
-          : mediaGroup;
-
-      // Добавляем timeout для отправки медиагруппы
-      const sendGroupPromise = ctx.replyWithMediaGroup(mediaGroupWithCaption, {
-        reply_markup: Object.keys(replyMarkup).length > 0 ? replyMarkup : undefined
-      });
-      
-      // Timeout 20 секунд для медиагруппы
-      const timeoutPromise = new Promise((_, reject) => {
-        setTimeout(() => reject(new Error('Media group send timeout')), 20000);
-      });
-      
-      await Promise.race([sendGroupPromise, timeoutPromise]);
-      console.log(`🔍 DEBUG: Media group sent successfully`);
-    }
+async function sendMediaMessage(ctx, message, mediaFiles, keyboard = [], inlineKeyboard = [], options = {}) {
+  const html = options.html ?? formatMessageWithMarkdownLinksToHtml(message);
+  const transport = {
+    keyboard, inlineKeyboard, replyOptions: options.replyOptions ?? { resize_keyboard: true }, removeReply: options.removeReply,
+    uploadsDir: path.join(__dirname, 'uploads'), send: sendWithTimeout,
+  };
+  try {
+    await sendTelegramMessage(ctx, html, mediaFiles, transport);
+    return true;
   } catch (error) {
-    console.error('Error sending media message:', error);
-    
-    // Обработка ошибки 403 (пользователь заблокировал бота)
-    if (error.response && error.response.error_code === 403) {
-      console.log(`⚠️ User blocked the bot (403 error), ignoring`);
-      return;
-    }
-    
-    // Обработка timeout ошибок
-    if (error.message && error.message.includes('timeout')) {
-      console.log(`⚠️ Message send timeout, skipping`);
-      return;
-    }
-    
-    // Fallback к текстовому сообщению
-    try {
-      console.log(`🔍 DEBUG: Attempting fallback to text message`);
-      const replyMarkup = {};
-      if (keyboard.length > 0) {
-        replyMarkup.keyboard = keyboard;
-        replyMarkup.resize_keyboard = true;
-      }
-      if (inlineKeyboard.length > 0) {
-        replyMarkup.inline_keyboard = inlineKeyboard;
-      }
-      
-      // Добавляем timeout для fallback
-      const sendPromise = ctx.reply(htmlMessage, {
-        reply_markup: Object.keys(replyMarkup).length > 0 ? replyMarkup : undefined,
-        ...parseModeHtml
-      });
-      
-      const timeoutPromise = new Promise((_, reject) => {
-        setTimeout(() => reject(new Error('Fallback timeout')), 5000);
-      });
-      
-      await Promise.race([sendPromise, timeoutPromise]);
-      console.log(`🔍 DEBUG: Fallback text message sent successfully`);
-    } catch (fallbackError) {
-      console.error('Error in fallback message sending:', fallbackError);
-      // Если и fallback не работает, просто игнорируем ошибку
-      if (fallbackError.response && fallbackError.response.error_code === 403) {
-        console.log(`⚠️ User blocked the bot (403 error in fallback), ignoring`);
-        return;
-      }
-    }
+    if (error.response?.error_code === 403) return false;
+    console.error('Telegram message delivery failed:', error.message);
+    return false;
   }
 }
 
@@ -665,21 +386,26 @@ async function checkChannelSubscription(userId, channelId) {
   return subscribed;
 }
 
-function setupBotHandlers(bot, blocks, connections) {
+function setupBotHandlers(bot, blocks, connections, studio) {
   console.log('=== [BOOT] setupBotHandlers вызван ===');
   // Создаем карту диалогов для быстрого доступа
   const dialogMap = new Map();
   console.log(`[BOOT] Creating dialogMap from ${blocks.length} blocks:`);
   blocks.forEach(block => {
+    const studioBlock = studio?.block(block.id);
     const blockData = {
       message: block.message,
       buttons: block.buttons || [],
       mediaFiles: block.mediaFiles || [],
       type: block.type,
       name: block.name || block.id,
-      questions: block.questions || [],
+      questions: studioBlock?.type === 'quiz' ? studioBlock.questions.map(question => ({
+        message: question.text,
+        buttons: question.options.map((text, index) => ({ text, isCorrect: index === question.correct })),
+      })) : block.questions || [],
       currentQuestionIndex: block.currentQuestionIndex || 0,
       finalSuccessMessage: block.finalSuccessMessage,
+      finalFailureMessage: block.finalFailureMessage,
       returnToStartOnComplete: block.returnToStartOnComplete
     };
     if (block.type === 'trivia') {
@@ -1306,8 +1032,138 @@ function setupBotHandlers(bot, blocks, connections) {
   });
   console.log(`[BOOT] Final connectionMap size: ${connectionMap.size}`);
 
+  const blockIds = new Map(blocks.map(block => [String(block.id), block.id]));
+  const studioInProgress = new Set();
+  const studioResults = new Map();
+  const activeReplyKeyboards = new Set();
+  const backLabel = '⬅️ Назад';
+  const loyaltyLabel = '🎁 СИСТЕМА ЛОЯЛЬНОСТІ';
+
+  function studioFiles(assets) {
+    return (assets || []).map(asset => ({ filename: asset.filename, mimetype: asset.type }));
+  }
+
+  async function sendStudioBlock(ctx, id, { questionIndex, html, onComplete, succeeded, loyaltyInfo } = {}) {
+    const block = studio.block(id);
+    const userId = ctx.from.id;
+    const question = block.questions?.[questionIndex];
+    const hasLoyalty = id === 'start' && !!await LoyaltyConfig.exists({ botId, isEnabled: true });
+    const { keyboard, inlineKeyboard, replyOptions } = studio.keyboard(block, {
+      back: id !== 'start' && (block.type !== 'quiz' || onComplete || userNavigationHistory.get(userId)?.length),
+      loyalty: hasLoyalty, questionIndex, onComplete, succeeded,
+    });
+    const chatId = ctx.chat?.id ?? userId;
+    const messageHtml = html ?? (loyaltyInfo ? formatMessageWithMarkdownLinksToHtml(loyaltyInfo)
+      : studio.format(question ? question.text : block.text, question ? question.formatted : block.textFormatted));
+    const delivered = await sendMediaMessage(ctx, '', html || loyaltyInfo ? [] : studioFiles(question?.assets ?? block.assets),
+      keyboard, inlineKeyboard, { html: messageHtml, replyOptions, removeReply: !keyboard.length && activeReplyKeyboards.has(chatId) });
+    if (delivered) {
+      activeReplyKeyboards.delete(chatId);
+      if (keyboard.length) activeReplyKeyboards.add(chatId);
+      if (activeReplyKeyboards.size > 10000) activeReplyKeyboards.delete(activeReplyKeyboards.values().next().value);
+    }
+  }
+
+  async function enterStudioBlock(ctx, id, { button, remember = false } = {}) {
+    const userId = ctx.from.id;
+    const block = studio.block(id);
+    if (!block) {
+      await ctx.reply('Цей блок недоступний. Спробуйте /start.');
+      return;
+    }
+    if (block.type === 'quiz' && (completedQuizzes.has(`${userId}_${id}`) ||
+      await QuizStats.exists({ botId, userId, blockId: id }))) {
+      await ctx.reply('Ви вже пройшли цей квіз.');
+      return;
+    }
+    if (block.type === 'trivia' && await TriviaStats.exists({ botId, userId, blockId: id, success: true })) {
+      await ctx.reply('Ви вже пройшли цю вікторину.');
+      return;
+    }
+    const from = userCurrentBlock.get(userId);
+    if (remember && from && from !== id) {
+      const history = userNavigationHistory.get(userId) || [];
+      history.push(from);
+      userNavigationHistory.set(userId, history);
+    }
+    userCurrentBlock.set(userId, id);
+    studioResults.delete(userId);
+    userQuizStates.delete(userId);
+    if (block.type === 'quiz') {
+      userQuizStates.set(userId, { blockId: id, currentQuestionIndex: 0, startTime: Date.now(), answers: [], isCompleted: false });
+    }
+    setImmediate(async () => {
+      try {
+        if (button && from) {
+          await trackButtonClick(botId, userId, from, button.id, button.label);
+          await trackBlockTransition(botId, userId, from, id, button.id, button.label, block.title || '');
+        } else {
+          await trackBlockEnterWithPath(botId, userId, id, block.title || '');
+        }
+        await trackBlockEnter(botId, userId, id, block.title || '');
+      } catch (error) {
+        console.error('Studio navigation statistics failed:', error.message);
+      }
+    });
+    if (block.type === 'quiz' && block.text) {
+      await sendMediaMessage(ctx, '', studioFiles(block.assets), [], [], { html: studio.format(block.text, block.textFormatted) });
+    }
+    await sendStudioBlock(ctx, id, { questionIndex: block.type === 'quiz' ? 0 : undefined });
+  }
+
+  async function handleStudioControl(ctx, id, messageText, input) {
+    const block = studio.block(id);
+    if (!block || input?.type === 'answer') return false;
+    const userId = ctx.from.id;
+    const result = studioResults.get(userId);
+    const quiz = userQuizStates.get(userId);
+    const isQuestionAnswer = !input && quiz?.blockId === id && !quiz.isCompleted &&
+      block.questions[quiz.currentQuestionIndex]?.options.includes(messageText);
+    if (isQuestionAnswer) return false;
+
+    if (input?.type === 'back' || !input && messageText === backLabel && id !== 'start') {
+      const history = userNavigationHistory.get(userId);
+      await enterStudioBlock(ctx, history?.pop() || 'start');
+      return true;
+    }
+    if (input?.type === 'loyalty' || !input && messageText === loyaltyLabel && id === 'start') {
+      await sendStudioBlock(ctx, 'start', { loyaltyInfo: await getLoyaltyInfo(userId) });
+      return true;
+    }
+    if (result?.id === id && block.returnToStart && (input?.type === 'start' || !input && messageText === 'На старт')) {
+      userNavigationHistory.delete(userId);
+      await enterStudioBlock(ctx, 'start');
+      return true;
+    }
+    const continuation = result?.id === id && result.succeeded && block.successTarget &&
+      (input?.type === 'continue' || !input && messageText === 'Продовжити');
+    const button = continuation ? { id: block.type + '_success', label: 'Продовжити', target: block.successTarget }
+      : block.buttons.find(button => (button.action || (button.target === 'url' ? 'url' : 'transition')) === 'transition' &&
+        (input ? input.type === 'transition' && String(button.id) === input.buttonId : button.label === messageText &&
+          (button.placement ?? block.keyboardMode) !== 'inline'));
+    if (!button) return Boolean(input);
+    if (button.target === 'loyalty') {
+      await sendStudioBlock(ctx, id, { loyaltyInfo: await getLoyaltyInfo(userId) });
+    } else {
+      await enterStudioBlock(ctx, blockIds.get(String(button.target)), { button, remember: true });
+    }
+    return true;
+  }
+
+  async function handleStudioUpdate(ctx, handler) {
+    if (!studio) return handler();
+    const userId = ctx.from?.id;
+    if (!userId || studioInProgress.has(userId)) return;
+    studioInProgress.add(userId);
+    try {
+      return await handler();
+    } finally {
+      studioInProgress.delete(userId);
+    }
+  }
+
   // Обработка команды /start
-  bot.command('start', async (ctx) => {
+  bot.command('start', ctx => handleStudioUpdate(ctx, async () => {
     console.log('[COMMAND] /start received for user:', ctx.from?.id);
     
     // Обрабатываем параметр start для определения источника
@@ -1321,7 +1177,8 @@ function setupBotHandlers(bot, blocks, connections) {
     }
     
     // Парсим параметр start для извлечения источника и ID блока
-    const parsedStart = parseSourceFromStart(startParam);
+    const studioDirect = studio?.block(startParam?.trim()) ? startParam.trim() : undefined;
+    const parsedStart = parseSourceFromStart(studioDirect ? 'direct:' + studioDirect : startParam);
     const sourceFromParam = parsedStart.source;
     const blockIdFromParam = parsedStart.blockId;
     
@@ -1329,7 +1186,7 @@ function setupBotHandlers(bot, blocks, connections) {
       console.log(`[SOURCE] Параметр start: ${startParam}`);
       console.log(`[SOURCE] Распарсено - источник: ${sourceFromParam}, блок: ${blockIdFromParam || 'стартовый'}`);
       // Сохраняем параметр в ctx для использования в saveUserToMongo
-      ctx.startParam = startParam;
+      ctx.startParam = studioDirect ? 'direct:' + studioDirect : startParam;
       // Сохраняем распарсенный источник для использования в saveUserToMongo
       ctx.parsedSource = sourceFromParam;
     } else {
@@ -1340,6 +1197,7 @@ function setupBotHandlers(bot, blocks, connections) {
     
     // Обрабатываем подписку пользователя
     const userId = ctx.from?.id;
+    if (!userId) return;
     if (userId) {
       await handleUserSubscription(userId);
       
@@ -1368,7 +1226,9 @@ function setupBotHandlers(bot, blocks, connections) {
       console.log(`[DEEP_LINK] Открываем программу лояльности по параметру start: ${startParam}`);
       const loyaltyInfo = await getLoyaltyInfo(userId);
       const startBlock = dialogMap.get('start');
-      if (startBlock) {
+      if (studio?.block('start')) {
+        await sendStudioBlock(ctx, 'start', { loyaltyInfo });
+      } else if (startBlock) {
         const { keyboard, inlineKeyboard } = await createKeyboardWithLoyalty(startBlock.buttons || [], userId, 'start');
         await sendMediaMessage(ctx, loyaltyInfo, [], keyboard, inlineKeyboard);
       } else {
@@ -1383,10 +1243,11 @@ function setupBotHandlers(bot, blocks, connections) {
     // Если указан ID блока в параметре, используем его
     if (blockIdFromParam !== null && blockIdFromParam !== undefined) {
       // Пробуем найти блок по ID
-      let requestedBlock = dialogMap.get(blockIdFromParam);
+      const requestedId = blockIds.get(String(blockIdFromParam));
+      const requestedBlock = dialogMap.get(requestedId);
       
       if (requestedBlock) {
-        targetBlockId = blockIdFromParam;
+        targetBlockId = requestedId;
         targetBlockName = requestedBlock.name || String(targetBlockId);
         console.log(`[DEEP_LINK] Открываем блок по параметру start: ${startParam} (найден блок с ID: ${targetBlockId})`);
         
@@ -1417,6 +1278,10 @@ function setupBotHandlers(bot, blocks, connections) {
       userNavigationHistory.delete(userId);
     }
     
+    if (studio?.block(targetBlockId)) {
+      await enterStudioBlock(ctx, targetBlockId);
+      return;
+    }
     // Устанавливаем текущий блок
     userCurrentBlock.set(userId, targetBlockId);
     
@@ -1438,7 +1303,7 @@ function setupBotHandlers(bot, blocks, connections) {
     } else {
       await ctx.reply('Бот не настроен');
     }
-  });
+  }));
 
   // Обработка команды /help
   bot.command('help', async (ctx) => {
@@ -1469,7 +1334,7 @@ function setupBotHandlers(bot, blocks, connections) {
     helpMessage += '• Не вводите текст вручную - используйте кнопки\n';
     helpMessage += '• Если заблудились, нажмите /start для возврата в начало';
     
-    if (currentBlockId) {
+    if (currentBlockId && !studio?.block(currentBlockId)) {
       const currentBlock = dialogMap.get(currentBlockId);
       if (currentBlock) {
         const { keyboard, inlineKeyboard } = await createKeyboardWithLoyalty(currentBlock.buttons, userId, currentBlockId);
@@ -1488,11 +1353,24 @@ function setupBotHandlers(bot, blocks, connections) {
     await ctx.reply(helpMessage, { parse_mode: 'Markdown' });
   });
 
+  if (studio) {
+    bot.command('loyalty', ctx => handleStudioUpdate(ctx, async () => {
+      if (!ctx.from?.id) return;
+      await saveUserToMongo(ctx);
+      userCurrentBlock.set(ctx.from.id, 'start');
+      userQuizStates.delete(ctx.from.id);
+      studioResults.delete(ctx.from.id);
+      userNavigationHistory.delete(ctx.from.id);
+      await sendStudioBlock(ctx, 'start', { loyaltyInfo: await getLoyaltyInfo(ctx.from.id) });
+    }));
+  }
+
   // Автоматическая регистрация обработчиков для всех команд из блоков
   blocks.forEach(block => {
     if (block.command) {
-      const commandName = block.command.replace(/^\//, '');
-      bot.command(commandName, async (ctx) => {
+      const commandName = block.command.trim().replace(/^\//, '').toLowerCase();
+      if (!/^[a-z0-9_]{1,32}$/.test(commandName) || ['start', 'help'].includes(commandName) || studio && commandName === 'loyalty') return;
+      bot.command(commandName, ctx => handleStudioUpdate(ctx, async () => {
         await saveUserToMongo(ctx);
         
         // Обрабатываем подписку пользователя
@@ -1500,27 +1378,35 @@ function setupBotHandlers(bot, blocks, connections) {
         if (userId) {
           await handleUserSubscription(userId);
         }
+        if (!userId) return;
+        if (studio?.block(block.id)) {
+          userNavigationHistory.delete(userId);
+          await enterStudioBlock(ctx, block.id);
+          return;
+        }
         
         userCurrentBlock.set(userId, block.id);
         const { keyboard, inlineKeyboard } = await createKeyboardWithLoyalty(block.buttons, userId, block.id);
         await sendMediaMessage(ctx, block.message, block.mediaFiles, keyboard, inlineKeyboard);
-      });
+      }));
     }
   });
 
   // Обработка текстовых сообщений
-  bot.on('text', async (ctx) => {
+  async function handleScenarioInput(ctx, input) {
     try {
       const userId = ctx.from?.id;
-      const messageText = ctx.message.text;
+      const selectedAnswer = input?.type === 'answer'
+        ? studio.block(input.blockId)?.questions[input.questionIndex]?.options[input.index] : undefined;
+      const messageText = selectedAnswer ?? ctx.message?.text;
       
       // Отслеживаем активность пользователя
       if (userId) {
-        await trackUserActivity(userId, 'message');
+        await trackUserActivity(userId, input ? 'callback' : 'message');
       }
       
       // Быстрая валидация входных данных
-      if (!userId || !messageText || messageText.startsWith('/')) {
+      if (!userId || !input && (!messageText || messageText.startsWith('/'))) {
         return;
       }
       
@@ -1541,9 +1427,14 @@ function setupBotHandlers(bot, blocks, connections) {
       
       // Получаем текущий блок пользователя
       let currentBlockId = userCurrentBlock.get(userId);
+      if (input && !callbackMatches(input, currentBlockId, userQuizStates.get(userId))) return;
       
       // Инициализация пользователя если нужно
       if (!currentBlockId) {
+        if (studio?.block('start')) {
+          await enterStudioBlock(ctx, 'start');
+          return;
+        }
         userCurrentBlock.set(userId, 'start');
         currentBlockId = 'start';
         
@@ -1562,6 +1453,10 @@ function setupBotHandlers(bot, blocks, connections) {
       // Получаем текущий блок
       const currentBlock = dialogMap.get(currentBlockId);
       if (!currentBlock) {
+        if (studio?.block('start')) {
+          await enterStudioBlock(ctx, 'start');
+          return;
+        }
             userCurrentBlock.set(userId, 'start');
             const startBlock = dialogMap.get('start');
             if (startBlock) {
@@ -1571,8 +1466,14 @@ function setupBotHandlers(bot, blocks, connections) {
             return;
           }
       
+      if (studio && await handleStudioControl(ctx, currentBlockId, messageText, input)) return;
+      if (studioResults.get(userId)?.id === currentBlockId) {
+        await ctx.reply('Оберіть дію на клавіатурі або надішліть /start.');
+        return;
+      }
+
       // Обработка кнопки "Назад"
-      if (messageText === '⬅️ Назад') {
+      if (!input && messageText === '⬅️ Назад') {
         const history = userNavigationHistory.get(userId) || [];
         if (history.length > 0) {
           const previousBlockId = history.pop();
@@ -1645,19 +1546,7 @@ function setupBotHandlers(bot, blocks, connections) {
         let promoCode = '';
         if (isCorrect) {
           try {
-            const availablePromo = await PromoCode.findOne({
-              botId,
-              quizId: currentBlockId,
-              activated: false
-            });
-            if (availablePromo) {
-              await PromoCode.updateOne(
-                { _id: availablePromo._id },
-                { activated: true, activatedBy: userId, activatedAt: new Date() }
-              );
-              promoCode = availablePromo.code;
-              console.log(`🎁 Выдан ваучер ${promoCode} пользователю ${userId} за викторину ${currentBlockId}`);
-            }
+            promoCode = await claimQuizPromoCode(botId, currentBlockId, userId);
           } catch (err) {
             console.error('❌ Ошибка при выдаче ваучера за викторину:', err);
           }
@@ -1678,9 +1567,17 @@ function setupBotHandlers(bot, blocks, connections) {
         
         if (isCorrect) {
           const successText = currentBlock.successMessage || 'Поздравляем! Верно!';
-          let fullHtml = formatMessageWithMarkdownLinksToHtml(successText);
+          const studioBlock = studio?.block(currentBlockId);
+          let fullHtml = studioBlock
+            ? studio.format(studioBlock.success || successText, studioBlock.successFormatted)
+            : formatMessageWithMarkdownLinksToHtml(successText);
           if (promoCode) {
             fullHtml += '\n\n🎁 Ваш ваучер: <code>' + escapeTelegramHtml(promoCode) + '</code>';
+          }
+          if (studioBlock) {
+            studioResults.set(userId, { id: currentBlockId, succeeded: true });
+            await sendStudioBlock(ctx, currentBlockId, { html: fullHtml, onComplete: true, succeeded: true });
+            return;
           }
           await ctx.reply(fullHtml, { parse_mode: 'HTML' });
           userCurrentBlock.set(userId, 'start');
@@ -1690,16 +1587,17 @@ function setupBotHandlers(bot, blocks, connections) {
             await sendMediaMessage(ctx, startBlock.message, startBlock.mediaFiles, keyboard, inlineKeyboard);
           }
         } else {
-          await ctx.reply(
-            formatMessageWithMarkdownLinksToHtml(currentBlock.failureMessage || 'Попробуйте ещё раз.'),
-            { parse_mode: 'HTML' }
-          );
+          const failure = currentBlock.failureMessage || 'Попробуйте ещё раз.';
+          const studioBlock = studio?.block(currentBlockId);
+          if (studioBlock) {
+            await sendStudioBlock(ctx, currentBlockId, { html: studio.format(studioBlock.failure || failure, studioBlock.failureFormatted) });
+          } else await ctx.reply(formatMessageWithMarkdownLinksToHtml(failure), { parse_mode: 'HTML' });
         }
         return;
       }
       
       // Проверяем, не пытается ли пользователь пройти квест повторно
-      if (currentBlockId === 'start') {
+      if (currentBlockId === 'start' && !studio?.block(currentBlockId)) {
         
         // Обработка кнопки "СИСТЕМА ЛОЯЛЬНОСТИ"
         if (messageText === '🎁 СИСТЕМА ЛОЯЛЬНОСТИ') {
@@ -1775,7 +1673,8 @@ function setupBotHandlers(bot, blocks, connections) {
         }
         
         // Ищем кнопку с ответом
-        const answerButton = currentQuestion.buttons.find(btn => btn.text === messageText);
+        const answerButton = input?.type === 'answer'
+          ? currentQuestion.buttons[input.index] : currentQuestion.buttons.find(btn => btn.text === messageText);
         if (!answerButton) {
           console.log(`❌ Answer button not found for: ${messageText}`);
           await ctx.reply('Пожалуйста, выберите один из предложенных вариантов ответа');
@@ -1861,29 +1760,7 @@ function setupBotHandlers(bot, blocks, connections) {
            let promoCode = '';
            if (correctAnswers === totalQuestions) {
              try {
-               // Ищем доступный промокод для этого квиза
-               const availablePromo = await PromoCode.findOne({
-                 botId: botId,
-                 quizId: quizState.blockId,
-                 activated: false
-               });
-               
-               if (availablePromo) {
-                 // Активируем промокод
-                 await PromoCode.updateOne(
-                   { _id: availablePromo._id },
-                   {
-                     activated: true,
-                     activatedBy: userId,
-                     activatedAt: new Date()
-                   }
-                 );
-                 
-                 promoCode = availablePromo.code;
-                 console.log(`🎁 Выдан промокод ${promoCode} пользователю ${userId} за квиз ${quizState.blockId}`);
-                      } else {
-                 console.log(`🎁 Нет доступных промокодов для квиза ${quizState.blockId}`);
-               }
+               promoCode = await claimQuizPromoCode(botId, quizState.blockId, userId);
              } catch (error) {
                console.error('❌ Ошибка при выдаче промокода:', error);
              }
@@ -1892,17 +1769,26 @@ function setupBotHandlers(bot, blocks, connections) {
            // Отправляем финальное сообщение (HTML: ссылки [текст](url), промокод в <code>)
            const statsSuffix = `\n\n📊 Статистика:\n✅ Правильных ответов: ${correctAnswers}/${totalQuestions}\n📈 Процент: ${percentage}%\n⏱️ Время прохождения: ${completionTime} сек`;
            let finalHtml;
+           const studioQuiz = studio?.block(quizState.blockId);
            if (correctAnswers === totalQuestions) {
              const successMessage = quizBlock.finalSuccessMessage || '🏆 Поздравляем! Вы успешно прошли квиз!';
-             finalHtml = formatMessageWithMarkdownLinksToHtml(successMessage) + escapeTelegramHtml(statsSuffix);
+             finalHtml = (studioQuiz ? studio.format(studioQuiz.success || successMessage, studioQuiz.successFormatted)
+               : formatMessageWithMarkdownLinksToHtml(successMessage)) + escapeTelegramHtml(statsSuffix);
              if (promoCode) {
                finalHtml += '\n\n🎁 Ваш промокод: <code>' + escapeTelegramHtml(promoCode) + '</code>';
              }
            } else {
              const failMsg = quizBlock.finalFailureMessage || '❌ Квест завершен. Попробуйте еще раз!';
-             finalHtml = formatMessageWithMarkdownLinksToHtml(failMsg) + escapeTelegramHtml(statsSuffix);
+             finalHtml = (studioQuiz ? studio.format(studioQuiz.failure || failMsg, studioQuiz.failureFormatted)
+               : formatMessageWithMarkdownLinksToHtml(failMsg)) + escapeTelegramHtml(statsSuffix);
            }
 
+          if (studioQuiz) {
+            const succeeded = correctAnswers === totalQuestions;
+            studioResults.set(userId, { id: quizState.blockId, succeeded });
+            await sendStudioBlock(ctx, quizState.blockId, { html: finalHtml, onComplete: true, succeeded });
+            return;
+          }
           await ctx.reply(finalHtml, { parse_mode: 'HTML' });
           
           // Если настроено возвращение в начало
@@ -1923,6 +1809,10 @@ function setupBotHandlers(bot, blocks, connections) {
           return;
                   } else {
           // Следующий вопрос
+          if (studio?.block(quizState.blockId)) {
+            await sendStudioBlock(ctx, quizState.blockId, { questionIndex: quizState.currentQuestionIndex });
+            return;
+          }
           const nextQuestion = questions[quizState.currentQuestionIndex];
           const { keyboard, inlineKeyboard } = await createKeyboardWithBack(nextQuestion.buttons, userId, quizState.blockId);
           await sendMediaMessage(ctx, nextQuestion.message, nextQuestion.mediaFiles, keyboard, inlineKeyboard);
@@ -1931,8 +1821,13 @@ function setupBotHandlers(bot, blocks, connections) {
                   return;
       }
       
+      if (studio?.block(currentBlockId)) {
+        await ctx.reply('Оберіть кнопку або надішліть /start.');
+        return;
+      }
+
       // Обработка кнопки "СИСТЕМА ЛОЯЛЬНОСТИ"
-      if (messageText === '🎁 СИСТЕМА ЛОЯЛЬНОСТИ') {
+      if (messageText === '🎁 СИСТЕМА ЛОЯЛЬНОСТІ') {
         console.log(`🔍 DEBUG: Processing "СИСТЕМА ЛОЯЛЬНОСТИ" button`);
         
         try {
@@ -2195,12 +2090,21 @@ function setupBotHandlers(bot, blocks, connections) {
         console.error('❌ Error during cleanup:', cleanupError);
       }
     }
-  });
+  }
+
+  bot.on('text', ctx => handleStudioUpdate(ctx, () => handleScenarioInput(ctx)));
 
   // Обработка любых callback_query (нажатий на inline-кнопки)
   bot.on('callback_query', async (ctx) => {
     const userId = ctx.from?.id;
     if (!userId) return;
+    const data = ctx.callbackQuery?.data;
+    if (studio && data?.startsWith('bb:')) {
+      await ctx.answerCbQuery();
+      const input = studio.callback(data);
+      if (!input || input.type === 'disabled') return;
+      return handleStudioUpdate(ctx, () => handleScenarioInput(ctx, input));
+    }
     
     // Отслеживаем активность пользователя
     await trackUserActivity(userId, 'callback');
@@ -2222,13 +2126,15 @@ function setupBotHandlers(bot, blocks, connections) {
 
 // Функция для обновления меню команд Telegram
 async function updateBotCommands(bot, blocks) {
-  const commands = blocks
-    .filter(block => block.command)
-    .map(block => ({
-      command: block.command.replace(/^\//, ''),
-      description: (block.description || '').substring(0, 50)
-    }))
-    .sort((a, b) => a.command.localeCompare(b.command));
+  const entries = new Map();
+  for (const block of blocks) {
+    const command = block.command?.trim().replace(/^\//, '').toLowerCase();
+    if (/^[a-z0-9_]{1,32}$/.test(command || '') && !entries.has(command)) {
+      const description = String(block.description || block.name || command).trim() || command;
+      entries.set(command, { command, description: description.slice(0, 50) });
+    }
+  }
+  const commands = [...entries.values()].sort((a, b) => a.command.localeCompare(b.command)).slice(0, 100);
   if (commands.length > 0) {
     await bot.telegram.setMyCommands(commands);
     console.log('Меню команд Telegram обновлено:', commands);
@@ -2254,7 +2160,8 @@ function startLoyaltyChecker() {
 async function loadCompletedQuizzes() {
   try {
     console.log('=== [BOOT] Загружаем завершенные квизы из MongoDB ===');
-    const completedQuizzesFromDB = await QuizStats.find({ botId });
+    const completedQuizzesFromDB = await QuizStats.find({ botId })
+      .select({ _id: 0, userId: 1, blockId: 1 }).lean();
     
     console.log(`=== [BOOT] Найдено ${completedQuizzesFromDB.length} завершенных квизов ===`);
     
@@ -2299,7 +2206,15 @@ async function startBot() {
   await loadCompletedQuizzes();
   
   // Настраиваем обработчики
-  setupBotHandlers(bot, state.blocks, state.connections);
+  let studio;
+  if (Array.isArray(state.studio?.blocks) && state.studio.blocks.length) {
+    const [keyboardRules, { messageParts }] = await Promise.all([
+      import('../demo/src/telegram-keyboard.js'),
+      import('../demo/src/message-format.js'),
+    ]);
+    studio = createStudioRuntime(state.studio, keyboardRules, messageParts);
+  }
+  setupBotHandlers(bot, state.blocks, state.connections, studio);
 
   // Обновляем меню команд Telegram
   await updateBotCommands(bot, state.blocks);
@@ -2419,17 +2334,8 @@ async function startBot() {
   });
 }
 
-console.log('=== [BOOT] botProcess.js запускается ===');
-
-mongoose.connection.on('connected', () => {
-  console.log('=== [BOOT] Mongoose connected ===');
-});
-mongoose.connection.on('error', (err) => {
-  console.error('=== [BOOT] Mongoose connection error ===', err);
-});
-
 async function bootstrapBot() {
-  await mongoReady;
+  await connectToMongo();
 
   const botDocument = await Bot.findOne({ id: botId }).lean();
   if (!botDocument) {
@@ -2460,7 +2366,14 @@ async function bootstrapBot() {
   await startBot();
 }
 
-bootstrapBot().catch(error => {
-  console.error(`❌ Failed to bootstrap bot ${botId}:`, error);
-  process.exit(1);
-});
+if (require.main === module) {
+  console.log('=== [BOOT] botProcess.js запускается ===');
+  mongoose.connection.on('connected', () => console.log('=== [BOOT] Mongoose connected ==='));
+  mongoose.connection.on('error', error => console.error('=== [BOOT] Mongoose connection error ===', error));
+  bootstrapBot().catch(error => {
+    console.error(`❌ Failed to bootstrap bot ${botId}:`, error);
+    process.exit(1);
+  });
+}
+
+module.exports = { setupBotHandlers };

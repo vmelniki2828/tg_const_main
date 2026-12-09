@@ -1,9 +1,11 @@
 import { t } from './i18n.js';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Download, File, Film, Image, Music2, Paperclip, X } from 'lucide-react';
 import { assetKind, mediaAccept, openAsset, saveAssets } from './local-store';
 import { IconButton } from './ui';
 import { decodeAttachmentName } from './attachment-name';
+import { productionStudio } from './workspace-mode';
+import { studioApi } from './studio-api';
 
 const displayName = asset => asset.unavailable ? decodeAttachmentName(asset.name) : asset.name;
 
@@ -57,6 +59,9 @@ export function AttachmentPreview({ asset }) {
 }
 
 export function MediaField({ value = [], onChange, notify, imageOnly = false, single = false, label }) {
+  const latest = useRef(value);
+  const [uploading, setUploading] = useState(false);
+  latest.current = value;
   const update = (index, direction) => {
     const shifted = [...value];
     [shifted[index], shifted[index + direction]] = [shifted[index + direction], shifted[index]];
@@ -77,14 +82,16 @@ export function MediaField({ value = [], onChange, notify, imageOnly = false, si
     <label className="upload-button">
       {imageOnly ? <Image size={17} /> : <Paperclip size={17} />}
       {label || (single && value.length ? t("Замінити зображення") : imageOnly ? t("Додати зображення") : t("Додати вкладення"))}
-      <input type="file" multiple={!single} accept={imageOnly ? 'image/jpeg,image/png,image/webp,image/gif' : mediaAccept}
+      <input type="file" disabled={uploading} multiple={!single} accept={imageOnly ? 'image/jpeg,image/png,image/webp,image/gif' : mediaAccept}
         onChange={async event => {
           const field = event.currentTarget;
           try {
-            const files = await saveAssets(field.files, imageOnly);
-            if (files.length) onChange(single ? files.slice(0, 1) : [...value, ...files]);
+            setUploading(true);
+            const files = productionStudio ? await Promise.all(Array.from(field.files, file => studioApi.upload(file)))
+              : await saveAssets(field.files, imageOnly);
+            if (field.isConnected && files.length) onChange(single ? files.slice(0, 1) : [...latest.current, ...files]);
           } catch (error) { notify(error.message); }
-          finally { field.value = ''; }
+          finally { field.value = ''; setUploading(false); }
         }} />
     </label>
   </div>;

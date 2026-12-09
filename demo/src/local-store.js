@@ -73,6 +73,7 @@ export async function saveAssets(files, imageOnly = false) {
 
 export async function openAsset(asset) {
   if (asset?.unavailable) return '';
+  if (asset?.filename && asset.url?.startsWith('/uploads/')) return asset.url;
   if (!asset?.id) return asset?.url || '';
   const blob = await assetsTransaction('readonly', store => store.get(asset.id));
   if (!blob) throw Error('Вкладення недоступне в цьому браузері.');

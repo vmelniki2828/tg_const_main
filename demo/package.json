@@ -8,6 +8,7 @@
     "dev:workspace": "vite --mode workspace",
     "test": "node --test",
     "build": "vite build",
+    "build:studio": "vite build --mode studio --base=/studio/",
     "build:workspace": "vite build --mode workspace",
     "preview:workspace": "vite preview --mode workspace",
     "preview": "vite preview --host 127.0.0.1 --port 4178 --strictPort"

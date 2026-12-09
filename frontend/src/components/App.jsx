@@ -10,9 +10,13 @@ import Giveaways from './Giveaways';
 import config from '../config';
 
 function App() {
-  const [selectedBotId, setSelectedBotId] = useState(null);
+  const [selectedBotId, setSelectedBotId] = useState(() => {
+    const requested = new URLSearchParams(window.location.search).get('bot');
+    return requested && /^\d{1,30}$/.test(requested) ? requested : null;
+  });
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [notice, setNotice] = useState('');
   const [botStatus, setBotStatus] = useState(null);
   const [showStats, setShowStats] = useState(false);
   const [showTriviaStats, setShowTriviaStats] = useState(false);
@@ -33,7 +37,7 @@ function App() {
         throw new Error('Failed to fetch bot status');
       }
       const data = await response.json();
-      setBotStatus(data.isRunning);
+      setBotStatus(data);
     } catch (err) {
       console.error('Error fetching bot status:', err);
     }
@@ -47,62 +51,53 @@ function App() {
 
   // Обработчик выбора бота для редактирования
   const handleSelectBot = (botId) => {
+    setBotStatus(null);
+    setError(null);
+    setNotice('');
     setSelectedBotId(botId);
   };
 
   // Обработчик подключения бота
-  const handleConnectBot = async () => {
+  const handleSaveBot = async (activate) => {
     if (!selectedBotId) return;
 
     try {
       setIsLoading(true);
       setError(null);
 
-      // Сохраняем текущее состояние
-      const flowData = flowEditorRef.current?.getFlowData();
-      const editorState = {
-        blocks: flowData.blocks,
-        connections: flowData.connections,
-        pan: flowData.pan,
-        scale: flowData.scale
-      };
-      console.log('Saving editor state before activation:', editorState);
+      setNotice('');
+      const editorState = flowEditorRef.current?.getFlowData();
+      if (!editorState) throw new Error('Дождитесь загрузки сценария.');
       
       const saveResponse = await apiFetch(`${config.API_BASE_URL}/api/bots/${selectedBotId}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          editorState,
-          // Можно добавить name и token, если нужно
-        }),
+        body: JSON.stringify({ editorState }),
       });
 
       if (!saveResponse.ok) {
         const errorData = await saveResponse.json();
-        throw new Error(`Не удалось сохранить состояние бота: ${errorData.error || saveResponse.statusText}`);
+        throw new Error(errorData.error || 'Не удалось сохранить сценарий.');
       }
 
-      // Затем активируем бота
-      console.log('Activating bot...');
-      const activateResponse = await apiFetch(`${config.API_BASE_URL}/api/bots/${selectedBotId}/activate`, {
-        method: 'POST',
-      });
-
-      if (!activateResponse.ok) {
-        const errorData = await activateResponse.json();
-        throw new Error(`Не удалось подключить бота: ${errorData.error || activateResponse.statusText}`);
+      const { applied } = await saveResponse.json();
+      if (activate && !applied) {
+        const response = await apiFetch(`${config.API_BASE_URL}/api/bots/${selectedBotId}/activate`, { method: 'POST' });
+        if (!response.ok) {
+          const errorData = await response.json();
+          throw new Error(errorData.error || 'Не удалось запустить бота.');
+        }
       }
 
-      // Немедленно обновляем статус на "Запущен"
-      setBotStatus(true);
-      alert('Бот успешно запущен!');
+      if (activate || applied) setBotStatus({ isActive: true, isRunning: true });
+      setNotice(activate ? 'Бот запущен.' : applied ? 'Изменения применены.' : 'Сценарий сохранён.');
     } catch (err) {
       console.error('Error connecting bot:', err);
       setError(err.message);
       // В случае ошибки обновляем статус с сервера
-      fetchBotStatus();
+      await fetchBotStatus();
     } finally {
       setIsLoading(false);
     }
@@ -115,6 +110,7 @@ function App() {
     try {
       setIsLoading(true);
       setError(null);
+      setNotice('');
 
       const response = await apiFetch(`${config.API_BASE_URL}/api/bots/${selectedBotId}/deactivate`, {
         method: 'POST',
@@ -126,8 +122,8 @@ function App() {
       }
 
       // Немедленно обновляем статус на "Остановлен"
-      setBotStatus(false);
-      alert('Бот успешно остановлен!');
+      setBotStatus({ isActive: false, isRunning: false });
+      setNotice('Бот остановлен.');
     } catch (err) {
       console.error('Error stopping bot:', err);
       setError(err.message);
@@ -152,6 +148,8 @@ function App() {
           <button onClick={handleBackToList} className="editor-button">
             ← Вернуться к списку
           </button>
+          {process.env.REACT_APP_STUDIO_ENABLED === '1' && <a className="editor-button"
+            href={`/studio/#builder/${encodeURIComponent(selectedBotId)}`}>Новий конструктор</a>}
           <button 
             onClick={() => flowEditorRef.current?.createBlock()}
             className="editor-button"
@@ -261,17 +259,24 @@ function App() {
             🎲 Розыгрыши
           </button>
           <div className="bot-status">
-            Статус бота: {botStatus ? '🟢 Запущен' : '🔴 Остановлен'}
+            Статус бота: {botStatus?.isRunning ? '🟢 Запущен' :
+              botStatus?.isActive ? '🟡 Ожидает запуска' : botStatus ? '🔴 Остановлен' : '…'}
           </div>
-          {!botStatus ? (
+          {botStatus && (
+            <button type="button" onClick={() => handleSaveBot(false)} disabled={isLoading} className="editor-button">
+              {botStatus.isActive ? 'Сохранить и применить' : 'Сохранить'}
+            </button>
+          )}
+          {botStatus && !botStatus.isActive && (
             <button 
-              onClick={handleConnectBot}
+              onClick={() => handleSaveBot(true)}
               disabled={isLoading}
               className="editor-button start-button"
             >
               {isLoading ? '⏳ Подключение...' : '🚀 Запустить'}
             </button>
-          ) : (
+          )}
+          {botStatus?.isActive && (
             <button 
               onClick={handleStopBot}
               disabled={isLoading}
@@ -282,8 +287,9 @@ function App() {
           )}
         </div>
 
+        <div role="status">{notice}</div>
         {error && (
-          <div className="error-message">
+          <div className="error-message" role="alert">
             ❌ {error}
           </div>
         )}

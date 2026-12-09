@@ -1,0 +1,56 @@
+name: Brandbot release checks
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'codex/**']
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      # The backend tests use local MongoDB and do not load the video renderer.
+      - run: npm --prefix backend ci --ignore-scripts
+      - run: npm --prefix backend test
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            demo/package-lock.json
+      - run: npm --prefix frontend ci
+      - run: npm --prefix frontend test -- --watchAll=false --runInBand
+      - run: npm --prefix demo ci
+      - run: npm --prefix demo test
+      - name: Build the deployment image
+        run: docker build -f Dockerfile.frontend.simple -t brandbot-frontend:ci .
+      - name: Check the packaged frontend routes
+        shell: bash
+        run: |
+          docker run --detach --name brandbot-frontend-ci --add-host backend:127.0.0.1 \
+            --publish 127.0.0.1:3000:3000 brandbot-frontend:ci
+          trap 'docker rm --force brandbot-frontend-ci' EXIT
+          base=http://127.0.0.1:3000
+          curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 "$base/" > legacy.html
+          grep -Fq '/static/js/' legacy.html
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$base/studio")" = 308
+          curl --fail --silent --show-error "$base/studio/" > studio.html
+          studio_asset=$(grep -oE '/studio/assets/[^"]+\.js' studio.html | head -n 1)
+          test -n "$studio_asset"
+          curl --fail --silent --show-error "$base$studio_asset" > /dev/null
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$base/studio/assets/missing.js")" = 404

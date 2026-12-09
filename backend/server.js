@@ -757,7 +757,7 @@ app.post('/api/upload-promocodes', promoCodeUpload.single('promocodes'), async (
     let deleteResult;
     try {
       protectFromMassDelete('PromoCode.deleteMany', { botId, quizId });
-      deleteResult = await PromoCode.deleteMany({ botId, quizId });
+      deleteResult = await PromoCode.deleteMany({ botId, quizId, activated: { $ne: true } });
       console.log(`🎁 [UPLOAD_PROMOCODES] Удалено ${deleteResult.deletedCount} старых промокодов`);
     } catch (deleteError) {
       console.error('❌ [UPLOAD_PROMOCODES] Ошибка удаления старых промокодов:', deleteError);
@@ -785,12 +785,15 @@ app.post('/api/upload-promocodes', promoCodeUpload.single('promocodes'), async (
         const existingPromo = await PromoCode.findOne({ code: promoCode.code });
         
         if (existingPromo) {
-          // Это дубликат - обновляем существующий
           const updateResult = await PromoCode.updateOne(
-            { code: promoCode.code },
-            promoCode,
-            { upsert: true }
+            { _id: existingPromo._id, activated: { $ne: true } },
+            { $set: promoCode }
           );
+          if (!updateResult.matchedCount) {
+            skippedCount++;
+            skippedCodes.push({ code: promoCode.code, error: 'Промокод уже выдан или удалён.' });
+            continue;
+          }
           savedCount++;
           
           // Записываем информацию о дубликате
@@ -808,9 +811,14 @@ app.post('/api/upload-promocodes', promoCodeUpload.single('promocodes'), async (
           // Новый промокод - создаем
           const updateResult = await PromoCode.updateOne(
             { code: promoCode.code },
-            promoCode,
+            { $setOnInsert: promoCode },
             { upsert: true }
           );
+          if (!updateResult.upsertedCount) {
+            skippedCount++;
+            skippedCodes.push({ code: promoCode.code, error: 'Промокод уже существует.' });
+            continue;
+          }
           savedCount++;
           
           console.log(`✅ [UPLOAD_PROMOCODES] Создан новый промокод: ${promoCode.code}`);
@@ -1046,16 +1054,13 @@ app.delete('/api/quiz-promocodes/:quizId', async (req, res) => {
       throw new Error('botId и quizId обязательны для удаления промокодов');
     }
     protectFromMassDelete('PromoCode.deleteMany', { botId, quizId });
-    const result = await PromoCode.deleteMany({ 
-      botId, 
-      quizId 
-    });
+    const result = await PromoCode.deleteMany({ botId, quizId, activated: { $ne: true } });
     
     console.log(`🎁 Удалено ${result.deletedCount} промокодов`);
     
       res.json({ 
         success: true, 
-        message: `Промокоды для квиза ${quizId} успешно удалены`,
+        message: `Доступные промокоды для квиза ${quizId} удалены`,
       quizId: quizId,
       botId: botId,
       deletedCount: result.deletedCount
@@ -1823,8 +1828,17 @@ async function writeQuizStats(stats) {
 
 // Глобальная карта активных процессов ботов
 const activeProcesses = new Map();
+const botOperations = new Map();
 let monitoringBots = false;
 let shuttingDown = false;
+
+function serializeBot(botId, operation) {
+  const pending = (botOperations.get(botId) || Promise.resolve()).catch(() => {}).then(operation);
+  botOperations.set(botId, pending);
+  return pending.finally(() => {
+    if (botOperations.get(botId) === pending) botOperations.delete(botId);
+  });
+}
 
 // Мониторинг состояния ботов
 setInterval(async () => {
@@ -1835,7 +1849,8 @@ setInterval(async () => {
     
     // Проверяем каждый активный процесс
     for (const [botId, process] of activeProcesses.entries()) {
-      if (process.killed || process.exitCode !== null) {
+      if (botOperations.has(botId)) continue;
+      if (process.exitCode !== null || process.signalCode) {
         console.log(`⚠️ Bot ${botId} process is dead, removing from active list`);
         activeProcesses.delete(botId);
         
@@ -1849,10 +1864,12 @@ setInterval(async () => {
     // Проверяем, есть ли активные боты в БД, которые не запущены
     const activeBotsInDB = await Bot.find({ isActive: true });
     for (const bot of activeBotsInDB) {
-      if (!activeProcesses.has(bot.id)) {
+      if (!activeProcesses.has(bot.id) && !botOperations.has(bot.id)) {
         console.log(`🔄 Bot ${bot.id} is active in DB but not running, attempting restart...`);
         try {
-          await startBot(bot);
+          await serializeBot(bot.id, async () => {
+            if (await Bot.exists({ id: bot.id, isActive: true })) await startBot(bot);
+          });
           console.log(`✅ Bot ${bot.id} restarted successfully`);
         } catch (error) {
           console.error(`❌ Failed to restart bot ${bot.id}:`, error);
@@ -1875,12 +1892,8 @@ async function startBot(bot) {
   // Проверяем, не запущен ли уже бот
   if (activeProcesses.has(bot.id)) {
     console.log(`Bot ${bot.id} is already running`);
-    return activeProcesses.get(bot.id);
+    return activeProcesses.get(bot.id).ready;
   }
-  
-  // Получаем editorState из MongoDB
-  const botDoc = await Bot.findOne({ id: bot.id });
-  if (!botDoc) throw new Error('Bot not found in MongoDB');
   
   const botProcess = spawn('node', [
     path.join(__dirname, 'botProcess.js'),
@@ -1890,7 +1903,7 @@ async function startBot(bot) {
   // Сохраняем процесс в карте
   activeProcesses.set(bot.id, botProcess);
 
-  return new Promise((resolve, reject) => {
+  botProcess.ready = new Promise((resolve, reject) => {
     let isResolved = false;
     let startTimeout;
 
@@ -1944,165 +1957,153 @@ async function startBot(bot) {
         cleanup();
         isResolved = true;
         botProcess.kill('SIGKILL');
-        reject(new Error(`Bot ${bot.id} did not confirm Telegram polling within 90 seconds`));
+        reject(new Error(`Bot ${bot.id} did not confirm Telegram polling within 120 seconds`));
       }
-    }, 90000);
+    }, 120000);
   });
+  return botProcess.ready;
 }
 
 // Функция для остановки бота
 async function stopBot(botId, { deactivate = true } = {}) {
-  console.log(`Stopping bot ${botId}...`);
-  
+  if (deactivate) await Bot.updateOne({ id: botId }, { $set: { isActive: false } });
+
   const botProcess = activeProcesses.get(botId);
-  if (!botProcess) {
-    console.log(`Bot ${botId} is not running`);
-    return true;
-  }
+  if (!botProcess || botProcess.exitCode != null || botProcess.signalCode) return;
 
-  return new Promise((resolve) => {
-    // Обновляем статус в базе данных
-    if (deactivate) Bot.updateOne({ id: botId }, { $set: { isActive: false } })
-      .then(() => {
-        console.log(`Bot ${botId} status updated to inactive`);
-      })
-      .catch(err => {
-        console.error(`Error updating bot ${botId} status:`, err);
-      });
-
-    // Останавливаем процесс
+  await new Promise((resolve, reject) => {
+    const force = setTimeout(() => botProcess.kill('SIGKILL'), 10000);
+    const deadline = setTimeout(() => {
+      botProcess.removeListener('exit', onExit);
+      reject(new Error('Bot ' + botId + ' did not exit'));
+    }, 15000);
+    function onExit() {
+      clearTimeout(force);
+      clearTimeout(deadline);
+      if (activeProcesses.get(botId) === botProcess) activeProcesses.delete(botId);
+      resolve();
+    }
+    botProcess.once('exit', onExit);
     botProcess.kill('SIGTERM');
-    
-    // Ждем завершения процесса
-    const timeout = setTimeout(() => {
-      console.log(`Bot ${botId} didn't stop gracefully, force killing`);
-      botProcess.kill('SIGKILL');
-      activeProcesses.delete(botId);
-      resolve(true);
-    }, 10000);
-
-    botProcess.on('exit', (code) => {
-      clearTimeout(timeout);
-      activeProcesses.delete(botId);
-      console.log(`Bot ${botId} stopped with code ${code}`);
-      resolve(true);
-    });
   });
 }
 
-// Функция для ожидания
-function wait(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
+async function updateBotConfiguration(req, res, changes) {
+  const { id } = req.params;
+  await serializeBot(id, async () => {
+    const bot = await Bot.findOne({ id }).select('id token isActive studioDraft.blocks editorState.studio.schemaVersion');
+    if (!bot) return res.status(404).json({ error: 'Bot not found' });
+    const savingScenario = changes.editorState !== undefined;
+    if (savingScenario && (!changes.editorState || typeof changes.editorState !== 'object' ||
+        Array.isArray(changes.editorState) || Object.hasOwn(changes.editorState, 'studio'))) {
+      return res.status(400).json({ error: 'Некоректний формат сценарію.' });
+    }
+    if (savingScenario && (bot.studioDraft || bot.editorState?.studio)) {
+      return res.status(409).json({ error: 'Сценарій цього бота редагується в новому конструкторі.' });
+    }
+
+    const tokenChanged = changes.token !== undefined && changes.token !== bot.token;
+    if (tokenChanged) {
+      if (typeof changes.token !== 'string' || !changes.token.trim()) {
+        return res.status(400).json({ error: 'Укажите токен Telegram.' });
+      }
+      if (await Bot.exists({ id: { $ne: id }, token: changes.token })) {
+        return res.status(409).json({ error: 'Этот токен уже используется другим ботом.' });
+      }
+      if (bot.isActive) {
+        const { Telegraf } = require('telegraf');
+        try {
+          const telegram = new Telegraf(changes.token, { telegram: { agent: require('./telegramAgent') } }).telegram;
+          await telegram.callApi('getMe', {}, { signal: AbortSignal.timeout(10000) });
+        } catch {
+          return res.status(400).json({ error: 'Telegram не подтвердил новый токен.' });
+        }
+      }
+    }
+
+    const update = savingScenario ? { $set: changes, $inc: { studioRevision: 1 } } : { $set: changes };
+    const filter = savingScenario ? { id, studioDraft: { $exists: false }, 'editorState.studio': { $exists: false } } : { id };
+    const saved = await Bot.updateOne(filter, update);
+    if (!saved.matchedCount) return res.status(409).json({ error: 'Конфігурацію бота вже змінено. Оновіть сторінку.' });
+    if (!bot.isActive || (changes.editorState === undefined && !tokenChanged)) {
+      return res.json({ success: true, applied: false });
+    }
+
+    try {
+      await stopBot(id, { deactivate: false });
+      await startBot(bot);
+      res.json({ success: true, applied: true });
+    } catch (error) {
+      console.error('Bot configuration saved but not applied:', id, error.message);
+      res.status(503).json({ saved: true, error: 'Изменения сохранены. Бот пока не подтвердил запуск.' });
+    }
+  });
 }
 
-// Обновление editorState только в MongoDB
+const { createStudioRouter } = require('./studioRoutes');
+const { createStudioResults } = require('./studioResults');
+app.get('/api/studio/bots/:id/results/:blockId', createStudioResults({ Bot, User, QuizStats, TriviaStats, PromoCode }));
+app.use('/api/studio', createStudioRouter({
+  Bot,
+  uploadsDir: path.join(__dirname, 'uploads'),
+  reloadBot: id => serializeBot(id, async () => {
+    const bot = await Bot.findOne({ id, isActive: true }).select('id');
+    if (!bot) return;
+    await stopBot(id, { deactivate: false });
+    await startBot(bot);
+  }),
+}));
+
 app.put('/api/bots/:id', async (req, res) => {
   try {
     const { name, token, editorState } = req.body;
-    // Обновить в MongoDB
-    await Bot.updateOne(
-      { id: req.params.id },
-      { $set: {
-        name,
-        token,
-        editorState
-      }}
-    );
-    res.json({ success: true });
+    if (editorState !== undefined && (!Array.isArray(editorState?.blocks) ||
+      !Array.isArray(editorState.connections) || !editorState.blocks.some(block => block?.id === 'start'))) {
+      return res.status(400).json({ error: 'Сценарий должен содержать стартовый блок и список связей.' });
+    }
+    const changes = Object.fromEntries(Object.entries({ name, token, editorState }).filter(([, value]) => value !== undefined));
+    await updateBotConfiguration(req, res, changes);
   } catch (error) {
     res.status(500).json({ error: 'Failed to update bot' });
   }
 });
 
-// Обновление только настроек бота (название и токен) без изменения editorState и других данных
 app.put('/api/bots/:id/settings', async (req, res) => {
   try {
     const { name, token } = req.body;
-    const botId = req.params.id;
-    
-    // Проверяем, что бот существует
-    const bot = await Bot.findOne({ id: botId });
-    if (!bot) {
-      return res.status(404).json({ error: 'Bot not found' });
-    }
-    
-    // Обновляем только name и token, не трогая editorState, статистику и другие данные
-    const updateData = {};
-    if (name !== undefined) updateData.name = name;
-    if (token !== undefined) updateData.token = token;
-    
-    await Bot.updateOne(
-      { id: botId },
-      { $set: updateData }
-    );
-    
-    console.log(`[BOT_SETTINGS] Обновлены настройки бота ${botId}:`, updateData);
-    res.json({ success: true });
+    const changes = Object.fromEntries(Object.entries({ name, token }).filter(([, value]) => value !== undefined));
+    await updateBotConfiguration(req, res, changes);
   } catch (error) {
-    console.error('Error updating bot settings:', error);
-    res.status(500).json({ error: 'Failed to update bot settings', details: error.message });
+    res.status(500).json({ error: 'Failed to update bot settings' });
   }
 });
 
-// Активация бота
 app.post('/api/bots/:id/activate', async (req, res) => {
   try {
-    const bot = await Bot.findOne({ id: req.params.id });
-    if (!bot) {
-      console.error('Bot not found for activation:', req.params.id);
-      return res.status(404).json({ error: 'Bot not found' });
-    }
-    if (!bot.token) {
-      console.error('Bot token is missing for activation:', req.params.id);
-      return res.status(400).json({ error: 'Bot token is missing' });
-    }
-    if (!bot.editorState || !bot.editorState.blocks || !bot.editorState.connections) {
-      console.error('Invalid editor state for activation:', req.params.id, bot.editorState);
-      return res.status(400).json({ error: 'Invalid editor state' });
-    }
-    // Обновляем isActive в базе
-    await Bot.updateOne({ id: req.params.id }, { $set: { isActive: true } });
-    console.log('All validations passed, starting bot activation for:', req.params.id);
-    try {
+    await serializeBot(req.params.id, async () => {
+      const bot = await Bot.findOne({ id: req.params.id });
+      if (!bot) return res.status(404).json({ error: 'Bot not found' });
+      if (!bot.token) return res.status(400).json({ error: 'Bot token is missing for activation' });
+      if (!Array.isArray(bot.editorState?.blocks) || !Array.isArray(bot.editorState.connections)) {
+        return res.status(400).json({ error: 'Invalid editor state' });
+      }
+      await Bot.updateOne({ id: bot.id }, { $set: { isActive: true } });
       await startBot(bot);
-      console.log('Bot process started successfully for:', req.params.id);
       res.json({ success: true });
-    } catch (error) {
-      console.error('Error starting bot process:', error);
-      res.status(500).json({ error: 'Failed to start bot process', details: error.message });
-    }
+    });
   } catch (error) {
-    console.error('Error in activate endpoint:', error);
     res.status(500).json({ error: 'Failed to activate bot', details: error.message });
   }
 });
 
-// Деактивация бота
 app.post('/api/bots/:id/deactivate', async (req, res) => {
   try {
-    console.log('POST /api/bots/:id/deactivate - Bot ID:', req.params.id);
-    
-    const bot = await Bot.findOne({ id: req.params.id });
-    
-    if (!bot) {
-      console.log('Bot not found for deactivation:', req.params.id);
-      res.status(404).json({ error: 'Bot not found' });
-      return;
-    }
-
-    console.log('Found bot for deactivation:', { id: bot.id, name: bot.name, isActive: bot.isActive });
-
-    // Останавливаем бота
-    await stopBot(bot.id);
-    await wait(1000); // Даем время на остановку
-
-    // Обновляем статус в базе данных
-    await Bot.updateOne({ id: bot.id }, { $set: { isActive: false } });
-    
-    console.log(`Bot ${bot.id} deactivated successfully`);
-    res.json({ success: true });
+    await serializeBot(req.params.id, async () => {
+      if (!await Bot.exists({ id: req.params.id })) return res.status(404).json({ error: 'Bot not found' });
+      await stopBot(req.params.id);
+      res.json({ success: true });
+    });
   } catch (error) {
-    console.error('Error in deactivate endpoint:', error);
     res.status(500).json({ error: 'Failed to deactivate bot' });
   }
 });
@@ -2214,7 +2215,9 @@ app.get('/api/bots/:id/status', async (req, res) => {
       return res.status(404).json({ error: 'Bot not found' });
     }
     
-    const isRunning = activeProcesses.has(bot.id);
+    const child = activeProcesses.get(bot.id);
+    const isRunning = !!child?.pollingReady && !child.killed && child.exitCode === null &&
+      Date.now() - child.lastPollAt <= 150000;
     res.json({ 
       id: bot.id, 
       isActive: bot.isActive, 
@@ -3540,14 +3543,18 @@ app.get('/api/statistics/sources/:botId', async (req, res) => {
     const end = endDate ? new Date(endDate) : new Date(); // Текущая дата, если не указано
     
     // Получаем всех пользователей бота
-    const users = await User.find({ botId }).lean();
+    const users = await User.find({ botId })
+      .select('userId firstSource firstSourceDate sourceActiveTime isSubscribed loyaltyStartedAt -_id').lean();
+    if (res.destroyed) return;
+    const usersById = new Map(users.map(user => [user.userId, user]));
     
     // Получаем всех пользователей, участвующих в программе лояльности
-    const loyaltyUsers = await Loyalty.find({ botId }).lean();
+    const loyaltyUsers = await Loyalty.find({ botId }).select('userId -_id').lean();
+    if (res.destroyed) return;
     const loyaltyUserIds = new Set(loyaltyUsers.map(l => l.userId));
     
     // Группируем по источникам
-    const sourceStats = {};
+    const sourceStats = Object.create(null);
     let totalUsers = 0;
     let totalActiveTime = 0;
     let totalSubscribed = 0;
@@ -3603,10 +3610,11 @@ app.get('/api/statistics/sources/:botId', async (req, res) => {
       botId, 
       activated: true,
       activatedAt: { $gte: start, $lte: end }
-    }).lean();
+    }).select('activatedBy -_id').lean();
+    if (res.destroyed) return;
     
     for (const promoCode of promoCodes) {
-      const user = users.find(u => u.userId === promoCode.activatedBy);
+      const user = usersById.get(promoCode.activatedBy);
       if (user) {
         const source = user.firstSource || 'direct';
         if (sourceStats[source]) {
@@ -3620,10 +3628,11 @@ app.get('/api/statistics/sources/:botId', async (req, res) => {
     const quizzes = await QuizStats.find({ 
       botId,
       completedAt: { $gte: start, $lte: end }
-    }).lean();
+    }).select('userId -_id').lean();
+    if (res.destroyed) return;
     
     for (const quiz of quizzes) {
-      const user = users.find(u => u.userId === quiz.userId);
+      const user = usersById.get(quiz.userId);
       if (user) {
         const source = user.firstSource || 'direct';
         if (sourceStats[source]) {
@@ -4039,8 +4048,11 @@ app.post('/api/statistics/export/:botId', async (req, res) => {
     const end = endDate ? new Date(endDate) : new Date();
     
     // Получаем статистику (используем ту же логику, что и в GET endpoint)
-    const users = await User.find({ botId }).lean();
-    const sourceStats = {};
+    const users = await User.find({ botId })
+      .select('userId firstSource firstSourceDate sourceActiveTime isSubscribed -_id').lean();
+    if (res.destroyed) return;
+    const usersById = new Map(users.map(user => [user.userId, user]));
+    const sourceStats = Object.create(null);
     let totalUsers = 0;
     let totalActiveTime = 0;
     let totalSubscribed = 0;
@@ -4080,10 +4092,11 @@ app.post('/api/statistics/export/:botId', async (req, res) => {
       botId, 
       activated: true,
       activatedAt: { $gte: start, $lte: end }
-    }).lean();
+    }).select('activatedBy -_id').lean();
+    if (res.destroyed) return;
     
     for (const promoCode of promoCodes) {
-      const user = users.find(u => u.userId === promoCode.activatedBy);
+      const user = usersById.get(promoCode.activatedBy);
       if (user) {
         const source = user.firstSource || 'direct';
         if (sourceStats[source]) {
@@ -4096,10 +4109,11 @@ app.post('/api/statistics/export/:botId', async (req, res) => {
     const quizzes = await QuizStats.find({ 
       botId,
       completedAt: { $gte: start, $lte: end }
-    }).lean();
+    }).select('userId -_id').lean();
+    if (res.destroyed) return;
     
     for (const quiz of quizzes) {
-      const user = users.find(u => u.userId === quiz.userId);
+      const user = usersById.get(quiz.userId);
       if (user) {
         const source = user.firstSource || 'direct';
         if (sourceStats[source]) {
@@ -4307,7 +4321,9 @@ app.listen(PORT, HOST, async () => {
     // Start independently: an idle bot's first long poll can take 50 seconds.
     await Promise.all(activeBots.map(async (bot) => {
       try {
-        await startBot(bot);
+        await serializeBot(bot.id, async () => {
+          if (await Bot.exists({ id: bot.id, isActive: true })) await startBot(bot);
+        });
         console.log(`✅ Bot ${bot.id} started successfully`);
       } catch (error) {
         console.error(`❌ Failed to start bot ${bot.id}:`, error);

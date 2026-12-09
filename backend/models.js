@@ -6,6 +6,9 @@ const BotSchema = new mongoose.Schema({
   token: String,
   isActive: Boolean,
   editorState: Object,
+  studioDraft: Object,
+  studioRevision: Number,
+  studioVersions: { type: [mongoose.Schema.Types.Mixed], default: undefined },
   createdAt: { type: Date, default: Date.now }
 });
 
@@ -96,8 +99,13 @@ const PromoCodeSchema = new mongoose.Schema({
   quizId: String,
   activated: { type: Boolean, default: false },
   activatedBy: Number,
-  activatedAt: Date
+  activatedAt: Date,
+  allocationKey: String
 });
+
+PromoCodeSchema.index({ allocationKey: 1 }, { unique: true, sparse: true });
+PromoCodeSchema.index({ botId: 1, quizId: 1, activated: 1, _id: 1 });
+PromoCodeSchema.index({ botId: 1, quizId: 1, activatedBy: 1, activated: 1 });
 
 const LoyaltySchema = new mongoose.Schema({
   botId: { type: String, required: true },

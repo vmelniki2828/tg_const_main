@@ -17,9 +17,13 @@ backend/.auth.env
 # Secrets and local-only artifacts.
 .env
 .env.*
+**/.env
+**/.env.*
 *.log
 coverage
 build
 dist
+**/build
+**/dist
 output/playwright
 .playwright-cli

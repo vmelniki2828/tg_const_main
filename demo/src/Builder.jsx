@@ -29,7 +29,7 @@ function InspectorSection({ title, tone, children }) {
   </section>;
 }
 
-function BlockInspector({ block, blocks, bot, update, archive, remove, notify, close }) {
+function BlockInspector({ block, blocks, bot, update, archive, remove, notify, close, resultsHref }) {
   return <>
     <div className="inspector-heading">
       <div>{block && <span className="eyebrow">{t(blockTypes[block.type])}</span>}<h2>{t("Редагування блоку")}</h2></div>
@@ -65,7 +65,7 @@ function BlockInspector({ block, blocks, bot, update, archive, remove, notify, c
           <option value="">{t("Залишитися в блоці")}</option>
           <ScenarioTargetOptions blocks={blocks} bot={bot} source={block.id} value={block.successTarget} />
         </select></Field>
-        <a className="button secondary" href="#quizzes">{t("Результати та ваучери")}</a>
+        <a className="button secondary" href={resultsHref?.(block) ?? '#quizzes'}>{t("Результати та ваучери")}</a>
         <label className="checkbox"><input type="checkbox" checked={block.returnToStart} onChange={e => update({ returnToStart: e.target.checked })} /> {t("Показати кнопку повернення на старт")}</label>
       </InspectorSection>}
       <InspectorSection title="Кнопки та переходи" tone="buttons">
@@ -248,13 +248,15 @@ export function TestChat({ bot, close, record, log, rewards, start = '', label =
 }
 
 export default function Builder({
-  bot, bots, setBot, update, publish, setBlockArchive, deleteDraftBlocks, notify, record, log, rewards, navigation, focusBlock,
+  bot, bots, setBot, update, publish, setBlockArchive, deleteDraftBlocks, notify, record, log, rewards, navigation, focusBlock, resultsHref,
 }) {
   const draft = bot?.blocks;
   const published = bot?.published;
   const archive = bot?.archivedCampaigns;
+  const legacyDirectIds = bot?.legacyDirectIds;
   const blocks = useMemo(() => activeScenario(draft ?? [], archive), [draft, archive]);
-  const publishedBlocks = useMemo(() => activeScenario(published ?? [], archive), [published, archive]);
+  const publishedBlocks = useMemo(() => legacyDirectIds ? published : activeScenario(published ?? [], archive),
+    [published, archive, legacyDirectIds]);
   const publishable = useMemo(() => reachableScenario(blocks, bot?.handle), [blocks, bot?.handle]);
   const initialBlock = blocks.find(block => block.id === focusBlock);
   const [selected, setSelected] = useState(initialBlock?.id ?? null);
@@ -278,8 +280,8 @@ export default function Builder({
   const selectedBlock = draft.find(block => block.id === selectedNode?.id);
   const chosen = bulkIds ? blocks.filter(block => bulkIds.has(block.id) && canArchiveBlock(block)) : [];
 
-  function publishDraft() {
-    const { blockId } = publish(bot.id);
+  async function publishDraft() {
+    const { blockId } = await publish(bot.id);
     if (!blockId) {
       setPublicationError(null);
       return;
@@ -345,7 +347,9 @@ export default function Builder({
     remove: () => { if (chosen.length) setDeleteRequest({ blocks: chosen, bulk: true }); },
   };
 
-  function edit(id, patch) { update(bot.id, { blocks: draft.map(block => block.id === id ? { ...block, ...patch } : block) }); }
+  function edit(id, patch) {
+    update(bot.id, current => ({ blocks: current.blocks.map(block => block.id === id ? { ...block, ...patch } : block) }));
+  }
   const withLayout = (nodes, layout) => nodes.map(block => layout.has(block.id) ? { ...block, ...layout.get(block.id) } : block);
   function moveBlock(id, position) {
     if (layoutPreview) setLayoutPreview(current => new Map(current).set(id, position));
@@ -378,11 +382,16 @@ export default function Builder({
     setInspectorOpen(true);
     setAdd(null);
   }
-  const changed = JSON.stringify(publishable) !== JSON.stringify(publishedBlocks);
+  const liveDirectIds = new Set(legacyDirectIds);
+  const editablePublished = publishedBlocks.filter(block => !liveDirectIds.has(block.id));
+  const activeIds = new Set(blocks.map(block => block.id));
+  const changed = JSON.stringify(publishable) !== JSON.stringify(editablePublished) ||
+    [...liveDirectIds].some(id => !activeIds.has(id));
   const previewBlocks = preview === 'published' ? publishedBlocks : blocks;
   const publishedTarget = startBlock === loyaltyTarget || publishedBlocks.some(block => block.id === startBlock) ? startBlock : '';
   const param = source + ':' + (preview === 'published' ? publishedTarget : startBlock);
-  const linked = window.location.origin + '/#preview/' + bot.id + '?' + new URLSearchParams({ start: source + ':' + publishedTarget });
+  const linked = window.location.origin + import.meta.env.BASE_URL + '#preview/' + bot.id + '?' +
+    new URLSearchParams({ start: source + ':' + publishedTarget });
   return <>
     <FlowCanvas blocks={layoutPreview ? withLayout(blocks, layoutPreview) : blocks}
       selected={selectedBlock?.id} select={setSelected} move={moveBlock} add={setAdd}
@@ -411,8 +420,8 @@ export default function Builder({
       inspectorOpen={inspectorOpen} setInspectorOpen={setInspectorOpen}
       renderInspector={close => <BlockInspector block={selectedBlock} blocks={blocks} bot={bot} update={patch => edit(selectedBlock.id, patch)}
         archive={() => archiveSelected(close)} remove={() => setDeleteRequest({ blocks: [selectedBlock], bulk: false })}
-        notify={notify} close={close} />} />
-    {archiveOpen && <BlockArchive bot={bot} close={() => setArchiveOpen(false)} restore={restoreArchived} />}
+        notify={notify} close={close} resultsHref={resultsHref} />} />
+    {archiveOpen && <BlockArchive bot={bot} close={() => setArchiveOpen(false)} restore={restoreArchived} resultsHref={resultsHref} />}
     {add && <Modal title={t("Додати блок")} close={() => setAdd(null)}>
       <div className="choice-list">{['message','quiz','trivia'].map(type => { const Icon = blockIcons[type]; return <button type="button" key={type} onClick={() => insert(type)}><span className="metric-icon tone-blue"><Icon size={19} /></span><strong>{t(blockTypes[type])}</strong><ArrowRight size={17} /></button>; })}</div>
     </Modal>}
