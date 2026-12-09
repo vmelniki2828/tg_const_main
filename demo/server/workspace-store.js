@@ -1,5 +1,6 @@
 import { promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
+import { restoreFlowThumbnails } from './restore-flow-thumbnails.js';
 
 const compress = promisify(gzip);
 const decompress = promisify(gunzip);
@@ -54,7 +55,9 @@ export function workspaceStore(collection, project) {
       const decoded = await decompress(bytes);
       return [name, JSON.parse(decoded.toString('utf8'))];
     }));
-    return { revision: current.revision, data: { ...seed, ...Object.fromEntries(entries) } };
+    const changes = Object.fromEntries(entries);
+    if (changes.bots) changes.bots = restoreFlowThumbnails(changes.bots, seed.bots);
+    return { revision: current.revision, data: { ...seed, ...changes } };
   }
 
   async function update(revision, changes) {

@@ -6,8 +6,8 @@ import { Attachment, MediaField } from './Media';
 import { BotMark, BotSelect, Button, Confirm, Empty, Field, IconButton, Modal, PageHeader, Status } from './ui';
 import FlowCanvas, { blockIcons } from './FlowCanvas';
 import { arrangeBlocks } from './arrange-flow';
+import { attachmentsOf as attachments } from './flow-content';
 
-const attachments = node => node.assets || (node.media ? [node.media] : []);
 const loyaltyBlock = { id: loyaltyTarget, type: 'message', title: 'Винагороди за лояльність', questions: [], buttons: [] };
 
 function RenderMessage({ text = '', onLink }) {

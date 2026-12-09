@@ -1,5 +1,6 @@
 export function flowLinks(block) {
-  return block.successTarget ? [...block.buttons, { id: 'success', target: block.successTarget }] : block.buttons;
+  const buttons = block.buttons || [];
+  return block.successTarget ? [...buttons, { id: 'success', label: 'Після успіху', target: block.successTarget }] : buttons;
 }
 
 export function connectedGroups(blocks) {

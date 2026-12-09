@@ -1,4 +1,5 @@
 import { decodeAttachmentName } from '../../src/attachment-name.js';
+import { mediaFilename } from '../flow-thumbnails.js';
 
 export const list = value => Array.isArray(value) ? value : [];
 export const text = value => typeof value === 'string' ? value : '';
@@ -41,7 +42,9 @@ export function archiveAsset(value, defaultType = '') {
   if (!name) return null;
   const type = text(value.mimetype || value.type) || defaultType;
   const kind = ['image', 'audio', 'video'].find(group => type.startsWith(group + '/')) || 'file';
-  return { name, type, kind, size: count(value.size), unavailable: true };
+  const storedFile = text(value.filename);
+  return { name, type, kind, size: count(value.size), unavailable: true,
+    ...(kind === 'image' && mediaFilename.test(storedFile) ? { thumbnail: '/api/workspace/thumbnails/' + storedFile } : {}) };
 }
 
 export function assets(files) {

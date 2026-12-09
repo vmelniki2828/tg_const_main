@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { archiveAsset } from '../server/projection/values.js';
+import { restoreFlowThumbnails } from '../server/restore-flow-thumbnails.js';
 import { decodeAttachmentName } from '../src/attachment-name.js';
 import { arrangeBlocks } from '../src/arrange-flow.js';
-import { canvasGesture, flowBounds, moveNode, nodeHeight, nodeWidth, zoomAround } from '../src/flow-geometry.js';
+import { canvasGesture, flowBounds, flowEdgePath, flowNodeHeight, moveNode, nodeWidth, zoomAround } from '../src/flow-geometry.js';
 import { connectedGroups } from '../src/flow-links.js';
 
 test('canvas navigation takes priority over block dragging for Ctrl, right click and the hand tool', () => {
@@ -56,13 +57,42 @@ test('layout groups real branches, preserves links and keeps disconnected blocks
   assert.deepEqual(blocks, original);
   assert.deepEqual(arrangeBlocks(blocks), positions);
   assert.equal(positions.size, blocks.length);
-  const firstBranch = flowBounds(['a', 'quiz', 'result'].map(id => positions.get(id)));
+  const firstBranch = flowBounds(blocks.slice(0, 3).map(block => ({ ...block, ...positions.get(block.id) })));
   assert.ok(positions.get('side-a').y > firstBranch.bottom);
   assert.equal(positions.get('single').y, positions.get('single-two').y);
   assert.ok(positions.get('side-b').x >= positions.get('side-a').x + nodeWidth);
   for (const [id, point] of positions) {
     for (const [otherId, other] of positions) {
-      assert.ok(id === otherId || Math.abs(point.x - other.x) >= nodeWidth || Math.abs(point.y - other.y) >= nodeHeight);
+      const upper = point.y <= other.y ? id : otherId;
+      const height = flowNodeHeight(blocks.find(block => block.id === upper));
+      assert.ok(id === otherId || Math.abs(point.x - other.x) >= nodeWidth || Math.abs(point.y - other.y) >= height);
     }
   }
+});
+
+test('each connection starts on its own row and stays anchored when moving the destination', () => {
+  const from = { x: 30, y: 30, assets: [{ name: 'preview' }], buttons: [{ id: 'a' }, { id: 'b' }] };
+  const to = { x: 390, y: 55 };
+  const first = flowEdgePath(from, to, 0);
+  const second = flowEdgePath(from, to, 1);
+  assert.match(first, /^M 254 175\.5 H /);
+  assert.match(second, /^M 254 196\.5 H /);
+  assert.notEqual(first.split(' H ')[1], second.split(' H ')[1]);
+  assert.match(flowEdgePath(from, { x: 400, y: 120 }, 0), /^M 254 175\.5 .* V 136 H 400$/);
+  assert.match(flowEdgePath(from, { x: 16, y: 30 }, 1), /^M 254 196\.5 .* V 46 H 16$/);
+});
+
+test('older drafts inherit thumbnail URLs for archived attachments without replacing local files', () => {
+  const archive = archiveAsset({
+    originalname: 'Зображення.png', mimetype: 'image/png', size: 100,
+    filename: 'media-123-456.png',
+  });
+  const { thumbnail, ...older } = archive;
+  const local = { ...older, id: 'local-file', unavailable: false };
+  const original = [{ id: 'bot', blocks: [{ id: 'key', assets: [archive] }] }];
+  const working = [{ id: 'bot', blocks: [{ id: 'key', assets: [older, local] }] }];
+  const result = restoreFlowThumbnails(working, original);
+  assert.equal(result[0].blocks[0].assets[0].thumbnail, '/api/workspace/thumbnails/media-123-456.png');
+  assert.equal(result[0].blocks[0].assets[1], local);
+  assert.equal(working[0].blocks[0].assets[0].thumbnail, undefined);
 });

@@ -1,9 +1,9 @@
 import dagre from '@dagrejs/dagre';
-import { nodeWidth, nodeHeight } from './flow-geometry.js';
+import { flowNodeHeight, nodeWidth } from './flow-geometry.js';
 import { connectedGroups, flowLinks } from './flow-links.js';
 
-const gutter = 42;
-const groupGap = 100;
+const gutter = 30;
+const groupGap = 48;
 
 export function arrangeBlocks(blocks) {
   const byId = new Map(blocks.map(block => [block.id, block]));
@@ -19,12 +19,10 @@ export function arrangeBlocks(blocks) {
     }
 
     const graph = new dagre.graphlib.Graph();
-    graph.setGraph({ rankdir: 'LR', ranksep: 115, nodesep: 32 });
+    graph.setGraph({ rankdir: 'LR', ranksep: 72, nodesep: 16 });
     graph.setDefaultEdgeLabel(() => ({}));
     for (const id of group) {
-      const buttons = byId.get(id).buttons.length;
-      const height = 110 + Math.min(buttons, 4) * 21;
-      graph.setNode(id, { width: nodeWidth, height });
+      graph.setNode(id, { width: nodeWidth, height: flowNodeHeight(byId.get(id)) });
     }
     for (const id of group) {
       for (const { target } of flowLinks(byId.get(id))) {
@@ -40,11 +38,10 @@ export function arrangeBlocks(blocks) {
   }
 
   const columns = 5;
-  for (const [index, id] of singles.entries()) {
-    positions.set(id, {
-      x: gutter + (index % columns) * (nodeWidth + 32),
-      y: top + Math.floor(index / columns) * (nodeHeight + 28),
-    });
+  for (let index = 0; index < singles.length; index += columns) {
+    const row = singles.slice(index, index + columns);
+    row.forEach((id, column) => positions.set(id, { x: gutter + column * (nodeWidth + 20), y: top }));
+    top += Math.max(...row.map(id => flowNodeHeight(byId.get(id)))) + 16;
   }
   return positions;
 }

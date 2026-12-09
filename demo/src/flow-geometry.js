@@ -1,5 +1,12 @@
-export const nodeWidth = 246;
-export const nodeHeight = 214;
+import { blockAttachments } from './flow-content.js';
+import { flowLinks } from './flow-links.js';
+
+export const nodeWidth = 224;
+export const nodeHeader = 30;
+export const nodeSummary = 53;
+export const nodePreview = 48;
+export const nodeLink = 21;
+export const nodeLinkInset = 3;
 const inset = 16;
 const minZoom = .05;
 const maxZoom = 2;
@@ -33,6 +40,27 @@ export function flowBounds(points) {
     left: Math.min(...positions.map(point => point.x)),
     top: Math.min(...positions.map(point => point.y)),
     right: Math.max(...positions.map(point => point.x + nodeWidth)),
-    bottom: Math.max(...positions.map(point => point.y + nodeHeight)),
+    bottom: Math.max(...positions.map(point => point.y + flowNodeHeight(point))),
   };
+}
+
+const bodyHeight = block => nodeHeader + nodeSummary + (blockAttachments(block).length ? nodePreview : 0);
+
+export function flowNodeHeight(block) {
+  const count = flowLinks(block).length;
+  return 2 + bodyHeight(block) + (count ? 2 * nodeLinkInset + nodeLink * count : 0);
+}
+
+export function flowEdgePath(from, to, index) {
+  const x1 = from.x + nodeWidth, x2 = to.x;
+  const y1 = from.y + 1 + bodyHeight(from) + nodeLinkInset + nodeLink * (index + .5);
+  const y2 = to.y + 1 + nodeHeader / 2;
+  if (x2 - x1 >= 28) {
+    const spacing = (index + 1) / (flowLinks(from).length + 1);
+    const middle = x1 + (x2 - x1) * (.22 + .56 * spacing);
+    return `M ${x1} ${y1} H ${middle} V ${y2} H ${x2}`;
+  }
+  const outer = 12 + (index % 4) * 3;
+  const above = Math.min(from.y, to.y) - outer;
+  return `M ${x1} ${y1} H ${x1 + outer} V ${above} H ${x2 - outer} V ${y2} H ${x2}`;
 }

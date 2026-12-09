@@ -1,20 +1,29 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownRight, CirclePlay, Grip, Hand, Link2, LocateFixed, Maximize, MessageSquare, Minus, Plus, Shapes, Trophy, Undo2, Waypoints } from 'lucide-react';
 import { blockTypes } from './data';
-import { canvasGesture, clampZoom, flowBounds, moveNode, nodeWidth, zoomAround } from './flow-geometry';
+import { canvasGesture, clampZoom, flowBounds, flowEdgePath, flowNodeHeight, moveNode,
+  nodeHeader, nodeLink, nodeLinkInset, nodePreview, nodeSummary, nodeWidth, zoomAround } from './flow-geometry';
 import { connectedGroups, flowLinks } from './flow-links';
+import { blockAttachments } from './flow-content';
 import FlowBlockList from './FlowBlockList';
+import { AttachmentPreview } from './Media';
 import { Button, IconButton, SectionTabs } from './ui';
 
 export const blockIcons = { start: CirclePlay, message: MessageSquare, quiz: Trophy, trivia: Shapes };
 const keyMovement = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] };
 const center = element => ({ x: element.clientWidth / 2, y: element.clientHeight / 2 });
 const views = [['canvas', 'Уся схема'], ['branch', 'Вибрана гілка'], ['list', 'Список']];
+const nodeDimensions = {
+  '--node-width': nodeWidth + 'px', '--node-header': nodeHeader + 'px', '--node-summary': nodeSummary + 'px',
+  '--node-preview': nodePreview + 'px', '--node-link': nodeLink + 'px', '--node-link-inset': nodeLinkInset + 'px',
+};
 
-function Node({ block, point, selected, positions, select, jump, move, announce }) {
+function Node({ block, point, selected, positions, incoming, select, jump, move, announce, highlight }) {
   const Icon = blockIcons[block.type];
+  const media = blockAttachments(block);
+  const links = flowLinks(block);
   return <article className={'flow-node node-' + block.type + (selected ? ' selected' : '')} data-node-id={block.id}
-    style={{ left: point.x, top: point.y, width: nodeWidth }}>
+    style={{ left: point.x, top: point.y }}>
     <button type="button" className="node-top drag-handle" data-node-drag
       aria-label={'Перемістити блок «' + block.title + '» стрілками'} onClick={select}
       onKeyDown={event => {
@@ -25,40 +34,47 @@ function Node({ block, point, selected, positions, select, jump, move, announce 
         move(block.id, moveNode(block, ...offset));
         announce('Переміщено блок «' + block.title + '»');
       }}>
+      {incoming && <i className="flow-port flow-port-in" aria-hidden="true" />}
       <Icon size={16} /><span>{blockTypes[block.type]}</span><Grip size={16} />
     </button>
     <button type="button" className="node-body" aria-pressed={selected} onClick={select}>
       <strong>{block.title || 'Блок без назви'}</strong><span>{block.text || block.questions[0]?.text || 'Порожнє повідомлення'}</span>
     </button>
-    {block.buttons.length > 0 && <ul className="node-links">
-      {block.buttons.slice(0, 3).map(button => <li key={button.id}>
-        {positions.has(button.target) ? <button type="button" onClick={() => jump(button.target)} title={button.label}>
+    {media.length > 0 && <button className="node-media" type="button" onClick={select}
+      aria-label={'Вкладення · ' + block.title}>
+      {media.slice(0, 3).map((asset, index) => <AttachmentPreview key={(asset.id || asset.thumbnail || asset.name) + ':' + index} asset={asset} />)}
+      {media.length > 3 && <small>+{media.length - 3}</small>}
+    </button>}
+    {links.length > 0 && <ul className="node-links">
+      {links.map(button => <li key={button.id} data-node-output={button.id}>
+        {positions.has(button.target) ? <button type="button" onClick={() => jump(button.target)} title={button.label}
+          onPointerEnter={() => highlight({ from: block.id, button: button.id })} onPointerLeave={() => highlight(null)}
+          onFocus={() => highlight({ from: block.id, button: button.id })} onBlur={() => highlight(null)}>
           <ArrowDownRight size={13} /><span>{button.label || 'Перейти до блоку'}</span>
+          <i className="flow-port flow-port-out" aria-hidden="true" />
         </button> : <span className="node-link-label" title={button.label}>
           {button.target === 'url' && <Link2 size={13} />}<span>{button.label || 'Кнопка без назви'}</span>
         </span>}
       </li>)}
-      {block.buttons.length > 3 && <li><button type="button" onClick={select}>Ще {block.buttons.length - 3} · редагувати</button></li>}
     </ul>}
   </article>;
 }
 
-function Connections({ blocks, positions, selected }) {
+function Connections({ blocks, positions, selected, activeLink }) {
   const marker = useId();
   return <svg className="edges" aria-hidden="true">
     <defs><marker id={marker} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L7,4 L0,8" fill="none" stroke="context-stroke" /></marker></defs>
     {blocks.flatMap(block => {
       const from = positions.get(block.id);
-      return flowLinks(block).flatMap(button => {
+      return flowLinks(block).flatMap((button, index) => {
         const to = positions.get(button.target);
         if (!to) return [];
-        const side = to.x >= from.x ? 1 : -1;
-        const x1 = from.x + (side > 0 ? nodeWidth : 0), x2 = to.x + (side < 0 ? nodeWidth : 0);
-        const y1 = from.y + 49, y2 = to.y + 49;
-        const bend = side * Math.max(54, Math.abs(x2 - x1) * .45);
-        const highlighted = selected === block.id || selected === button.target;
-        return <path key={JSON.stringify([block.id, button.id])} d={`M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`}
-          stroke={highlighted ? '#3159e8' : '#8ca3d1'} strokeWidth={highlighted ? 2.5 : 1.7} fill="none" markerEnd={`url(#${marker})`} />;
+        const current = activeLink?.from === block.id && activeLink.button === button.id;
+        const highlighted = activeLink ? current : selected === block.id || selected === button.target;
+        return <path key={JSON.stringify([block.id, button.id])} d={flowEdgePath(from, to, index)}
+          data-edge-from={block.id} data-edge-button={button.id}
+          stroke={highlighted ? '#3159e8' : '#8ca3d1'} strokeWidth={current ? 3 : highlighted ? 2 : 1.35}
+          opacity={activeLink && !current ? .52 : 1} fill="none" markerEnd={`url(#${marker})`} />;
       });
     })}
   </svg>;
@@ -70,6 +86,7 @@ export default function FlowCanvas({ blocks, selected, select, move, add, layout
   const [hand, setHand] = useState(false);
   const [dragging, setDragging] = useState(null);
   const [moving, setMoving] = useState(null);
+  const [activeLink, setActiveLink] = useState(null);
   const [announcement, announce] = useState('');
   const viewport = useRef(null);
   const pendingCamera = useRef(null);
@@ -80,7 +97,8 @@ export default function FlowCanvas({ blocks, selected, select, move, add, layout
   const byId = new Map(blocks.map(block => [block.id, block]));
   const branch = groups.find(group => group.includes(selected)) || [];
   const visible = mode === 'branch' ? branch.map(id => byId.get(id)) : blocks;
-  const positions = new Map(visible.map(block => [block.id, moving?.id === block.id ? moving : block]));
+  const positions = new Map(visible.map(block => [block.id, moving?.id === block.id ? { ...block, ...moving } : block]));
+  const incoming = new Set(visible.flatMap(block => flowLinks(block).map(link => link.target)));
   const bounds = flowBounds(positions.values());
   const width = Math.max(920, bounds.right + 48);
   const height = Math.max(550, bounds.bottom + 32);
@@ -190,15 +208,21 @@ export default function FlowCanvas({ blocks, selected, select, move, add, layout
     const view = viewport.current;
     const position = moveNode({ x: 0, y: 0 }, (view.scrollLeft + view.clientWidth / 2) / zoom - nodeWidth / 2,
       (view.scrollTop + view.clientHeight / 2) / zoom - 60);
-    while (blocks.some(block => Math.abs(block.x - position.x) < nodeWidth + 10 && Math.abs(block.y - position.y) < 190)) {
-      position.y += 200;
+    for (const block of [...blocks].sort((a, b) => a.y - b.y)) {
+      const bottom = block.y + flowNodeHeight(block) + 12;
+      if (Math.abs(block.x - position.x) < nodeWidth + 12 && position.y < bottom && position.y + 97 > block.y) {
+        position.y = bottom;
+      }
     }
     add(position);
   }
 
   return <section className="flow-workspace">
     <div className="flow-view-controls">
-      <SectionTabs label="Вигляд конструктора" values={views} value={mode} onChange={setMode} />
+      <SectionTabs label="Вигляд конструктора" values={views} value={mode} onChange={view => {
+        setActiveLink(null);
+        setMode(view);
+      }} />
       {mode !== 'list' && !layoutPreview && <div className="row-actions">
         <Button icon={Waypoints} disabled={blocks.length < 2} onClick={() => changeLayout('preview')}>Вирівняти блоки</Button>
         {canRestoreLayout && <IconButton icon={Undo2} label="Повернути попереднє розташування" onClick={() => changeLayout('restore')} />}
@@ -240,10 +264,10 @@ export default function FlowCanvas({ blocks, selected, select, move, add, layout
         onContextMenu={event => event.preventDefault()}
         onClickCapture={event => { if (event.detail && (hand || event.ctrlKey)) event.stopPropagation(); }}>
         <div className="canvas-spacer" style={{ width: width * zoom, height: height * zoom }}>
-          <div className="canvas" style={{ width, height, transform: 'scale(' + zoom + ')' }}>
-            <Connections blocks={visible} positions={positions} selected={selected} />
-            {visible.map(block => <Node key={block.id} block={block} point={positions.get(block.id)} selected={selected === block.id}
-              positions={positions} select={() => select(block.id)} jump={jump} move={move} announce={announce} />)}
+          <div className="canvas" style={{ ...nodeDimensions, width, height, transform: 'scale(' + zoom + ')' }}>
+            <Connections blocks={visible} positions={positions} selected={selected} activeLink={activeLink} />
+            {visible.map(block => <Node key={block.id} block={block} point={positions.get(block.id)} selected={selected === block.id} incoming={incoming.has(block.id)}
+              positions={positions} select={() => select(block.id)} jump={jump} move={move} announce={announce} highlight={setActiveLink} />)}
           </div>
         </div>
       </div>

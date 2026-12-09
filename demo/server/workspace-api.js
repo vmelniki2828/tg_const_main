@@ -4,6 +4,7 @@ import { MongoClient } from 'mongodb';
 import { readArchive } from './archive.js';
 import { loadWorkspace } from './projection/index.js';
 import { snapshotSummary } from './snapshot-summary.js';
+import { readFlowThumbnail } from './flow-thumbnails.js';
 import { WorkspaceError, workspaceStore } from './workspace-store.js';
 
 const compress = promisify(gzip);
@@ -63,6 +64,15 @@ export function createWorkspaceApi(connect) {
 
       const method = request.method;
       const get = method === 'GET';
+      const thumbnails = apiRoot + '/thumbnails/';
+      if (get && path.startsWith(thumbnails)) {
+        const image = await readFlowThumbnail(path.slice(thumbnails.length));
+        if (!image) throw new WorkspaceError(404, 'Мініатюра відсутня.');
+        response.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': image.length,
+          'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+        response.end(image);
+        return;
+      }
       const patch = path === apiRoot && method === 'PATCH';
       const reset = path === apiRoot + '/reset' && method === 'POST';
       const archive = path === apiRoot + '/archive' && get;
