@@ -20,6 +20,9 @@ jobs:
           cache-dependency-path: backend/package-lock.json
       # The backend tests use local MongoDB and do not load the video renderer.
       - run: npm --prefix backend ci --ignore-scripts
+      - name: Download the MongoDB test binary before starting parallel suites
+        working-directory: backend
+        run: node -e "require('mongodb-memory-server').MongoBinary.getPath({ version:'7.0.14' }).catch(error => { console.error(error); process.exitCode = 1; })"
       - run: npm --prefix backend test
 
   frontend:
