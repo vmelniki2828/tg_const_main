@@ -106,13 +106,14 @@ function createAdminVoucherRouter({ Bot, LoyaltyConfig, LoyaltyPromoCode, PromoC
     const query = { ...filter };
     if (search.trim()) query.code = { $regex: search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
     if (status !== 'all') query.activated = status === 'used' ? true : unused;
-    const [available, used, total, rows] = await Promise.all([
+    const [available, used, filteredTotal, rows] = await Promise.all([
       Model.countDocuments({ ...filter, activated: unused }).maxTimeMS(MAX_QUERY_MS),
       Model.countDocuments({ ...filter, activated: true }).maxTimeMS(MAX_QUERY_MS),
-      Model.countDocuments(query).maxTimeMS(MAX_QUERY_MS),
+      search.trim() ? Model.countDocuments(query).maxTimeMS(MAX_QUERY_MS) : null,
       Model.find(query).select('code activated activatedBy').sort({ _id: 1 })
         .skip((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).maxTimeMS(MAX_QUERY_MS).lean(),
     ]);
+    const total = filteredTotal ?? (status === 'used' ? used : status === 'available' ? available : available + used);
     res.json({ available, used, total, page, pageSize: PAGE_SIZE, rows: rows.map(row => ({
       id: String(row._id), code: row.code, used: row.activated === true, usedBy: row.activatedBy ?? '',
     })) });

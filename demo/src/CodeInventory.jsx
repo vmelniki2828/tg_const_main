@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Download, FileUp, Plus, Search, Trash2 } from 'lucide-react';
 import { t } from './i18n.js';
 import { day, exportExcel, importCsv, number, periods, uid } from './data';
@@ -56,8 +56,15 @@ function LocalCodeInventory({ data, bot, scope, change, notify, rewardPeriod, ti
 
 function LiveCodeInventory({ bot, scope, kind, rewardPeriod, title, notify }) {
   const [filters, setFilters] = useState({ page: 1, search: '', status: 'all' });
+  const [keyword, setKeyword] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => setKeyword(filters.search.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [filters.search]);
+  const { page, status } = filters;
   const type = kind || (rewardPeriod ? 'loyalty' : 'quiz');
-  const load = useCallback(signal => voucherApi.list(bot.id, type, scope, filters, signal), [bot.id, type, scope, filters]);
+  const load = useCallback(signal => voucherApi.list(bot.id, type, scope, { page, status, search: keyword }, signal),
+    [bot.id, type, scope, page, status, keyword]);
   const { data, error, reload } = useLiveResource(load);
   function changeFilter(values) {
     setFilters(previous => ({ ...previous, page: 1, ...values }));

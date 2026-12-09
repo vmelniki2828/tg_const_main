@@ -4,7 +4,7 @@ const { studioError } = require('./studioScenario');
 const QUERY_MS = 8000;
 const PAGE_SIZE = 30;
 const DAY_MS = 86400000;
-const sourceKey = { $cond: [{ $ifNull: ['$firstSource', false] }, '$firstSource', 'direct'] };
+const sourceKey = { $cond: [{ $ne: [{ $ifNull: ['$firstSource', ''] }, ''] }, '$firstSource', 'direct'] };
 const joinedDate = { $ifNull: ['$firstSourceDate', '$firstSubscribedAt'] };
 const aggregate = (model, stages) => model.aggregate(stages).option({ maxTimeMS: QUERY_MS });
 const escapes = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
