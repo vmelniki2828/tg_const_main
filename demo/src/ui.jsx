@@ -22,9 +22,9 @@ export function Button({ icon: Icon, children, variant = 'secondary', className 
   </button>;
 }
 
-export function IconButton({ icon: Icon, label, ...props }) {
-  return <button type="button" className="icon-button" title={label} aria-label={label} {...props}><Icon size={19} aria-hidden="true" /></button>;
-}
+export const IconButton = React.forwardRef(function IconButton({ icon: Icon, label, ...props }, ref) {
+  return <button ref={ref} type="button" className="icon-button" title={label} aria-label={label} {...props}><Icon size={19} aria-hidden="true" /></button>;
+});
 
 export function Status({ value, label }) {
   return <span className={'status ' + value}><span aria-hidden="true" />{label || statusLabel[value] || value}</span>;

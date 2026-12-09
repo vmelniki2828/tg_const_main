@@ -88,10 +88,13 @@ function App({ store, snapshot }) {
   const [message, setMessage] = useState('');
   const toast = useRef(null);
   const content = useRef(null);
+  const navToggle = useRef(null);
+  const navClose = useRef(null);
   const page = location.page;
   const activeSection = pages.find(item => item[0] === page);
   const actor = data.team.find(person => person.id === actorId && person.active);
   const bot = data.bots.find(item => item.id === botId) || data.bots[0];
+  const editorMode = page === 'builder' && Boolean(bot);
   const previewBot = page === 'preview' && data.bots.find(item => item.id === location.bot && item.published.length);
 
   function notify(text) {
@@ -123,6 +126,24 @@ function App({ store, snapshot }) {
     return () => { window.removeEventListener('hashchange', onHash); window.removeEventListener('keydown', onKey); clearTimeout(toast.current); };
   }, []);
 
+  useEffect(() => {
+    if (!editorMode || !menu) return;
+    navClose.current?.focus();
+    function onEscape(event) {
+      if (event.key === 'Escape' && !document.querySelector('dialog[open]')) closeNavigation();
+    }
+    window.addEventListener('keydown', onEscape);
+    return () => window.removeEventListener('keydown', onEscape);
+  }, [editorMode, menu]);
+
+  function closeNavigation() {
+    setMenu(false);
+    requestAnimationFrame(() => navToggle.current?.focus());
+  }
+  function openActivity() {
+    setOverlay('activity');
+    setUnread(false);
+  }
   function go(id) { window.location.hash = id; setMenu(false); }
   function openBot(id) { setBotId(id); go('builder/' + id); }
   function selectBot(id) { setBotId(id); if (page === 'builder') go('builder/' + id); }
@@ -209,41 +230,50 @@ function App({ store, snapshot }) {
   </Login>;
 
   const sectionPhone = activeSection[1];
-  return <div className="shell">
+  return <div className={editorMode ? "shell shell-editor" : "shell"}>
     <a className="skip" href="#main-area" onClick={e => { e.preventDefault(); content.current?.focus(); }}>Перейти до вмісту</a>
     <aside className={'sidebar' + (menu ? ' mobile-open' : '')} id="primary-sidebar">
-      <a className="brand-link" href="#overview" onClick={() => setMenu(false)}><Brand /></a>
+      <div className="sidebar-brand">
+        <a className="brand-link" href="#overview" aria-label="Brandbot · Огляд" onClick={() => setMenu(false)}><Brand /></a>
+        {editorMode && menu && <IconButton icon={X} label="Закрити меню" onClick={closeNavigation} ref={navClose} />}
+      </div>
       <div className="workspace-selector"><span className="workspace-icon"><FlaskConical size={17} /></span><span><strong>{copiedWorkspace ? 'Робоча копія' : 'Demo Workspace'}</strong><small>{copiedWorkspace ? 'Приватне середовище' : 'Локальне середовище'}</small></span></div>
       <nav className="sidebar-nav" aria-label="Робочий простір">
         <p>ПЛАТФОРМА</p>
-        {platformPages.map(([id, name, Icon]) => <a href={'#' + id} key={id} aria-current={page === id ? 'page' : undefined} onClick={() => setMenu(false)}>
+        {platformPages.map(([id, name, Icon]) => <a href={'#' + id} key={id} aria-label={name} title={editorMode && !menu ? name : undefined} aria-current={page === id ? 'page' : undefined} onClick={() => setMenu(false)}>
           <Icon size={18} strokeWidth={1.85} /><span>{name}</span>{id === 'bots' && <small>{data.bots.length}</small>}
         </a>)}
         <p>КЕРУВАННЯ</p>
-        {managementPages.map(([id, name, Icon]) => <a href={'#' + id} key={id} aria-current={page === id ? 'page' : undefined} onClick={() => setMenu(false)}><Icon size={18} strokeWidth={1.85} /><span>{name}</span></a>)}
+        {managementPages.map(([id, name, Icon]) => <a href={'#' + id} key={id} aria-label={name} title={editorMode && !menu ? name : undefined} aria-current={page === id ? 'page' : undefined} onClick={() => setMenu(false)}><Icon size={18} strokeWidth={1.85} /><span>{name}</span></a>)}
       </nav>
+      {editorMode && menu && <div className="editor-sidebar-actions">
+        <IconButton icon={Search} label="Пошук у Brandbot" onClick={() => { closeNavigation(); setOverlay('search'); }} />
+        <span className="bell-wrap"><IconButton icon={Bell} label="Сповіщення" onClick={() => { closeNavigation(); openActivity(); }} />{unread && <i />}</span>
+      </div>}
       <div className="sidebar-footer">
-        <button type="button" className="profile" onClick={() => { setOverlay('profile'); setMenu(false); }}><span className="avatar">{initials(actor.name)}</span>
+        <button type="button" className="profile" aria-label={actor.name} title={editorMode && !menu ? actor.name : undefined} onClick={() => { setOverlay('profile'); setMenu(false); }}><span className="avatar">{initials(actor.name)}</span>
           <span><strong>{actor.name}</strong><small>{actor.role === 'owner' ? 'Суперадмін' : 'Адміністратор'}</small></span><ChevronDown size={16} /></button>
       </div>
     </aside>
-    {menu && <button className="mobile-backdrop" type="button" aria-label="Закрити навігацію" onClick={() => setMenu(false)} />}
-    <div className="shell-body">
-      <header className="topbar">
+    {menu && <button className="mobile-backdrop" type="button" tabIndex={editorMode ? -1 : undefined} aria-label="Закрити навігацію" onClick={closeNavigation} />}
+    <div className="shell-body" inert={editorMode && menu ? "" : undefined}>
+      {!editorMode && <header className="topbar">
         <IconButton icon={Menu} label="Відкрити навігацію" aria-controls="primary-sidebar" aria-expanded={menu} className="mobile-menu" onClick={() => setMenu(!menu)} />
         <div className="breadcrumbs"><a href="#overview">Робочий простір</a><ChevronRight size={14} /><span>{sectionPhone}</span></div>
         <div className="top-actions">
           <button type="button" className="global-search" onClick={() => setOverlay('search')} aria-label="Пошук у Brandbot"><Search size={17} /><span>Пошук...</span><kbd>Ctrl K</kbd></button>
           <span className="demo-badge"><span /> {copiedWorkspace ? 'Копія БД' : 'Демо'}</span>
-          <span className="bell-wrap"><IconButton icon={Bell} label="Сповіщення" onClick={() => { setOverlay('activity'); setUnread(false); }} />{unread && <i />}</span>
+          <span className="bell-wrap"><IconButton icon={Bell} label="Сповіщення" onClick={openActivity} />{unread && <i />}</span>
         </div>
-      </header>
+      </header>}
       <WorkspaceStatus snapshot={snapshot} store={store} />
-      <main className="main" id="main-area" ref={content} tabIndex={-1}>
+      <main className={editorMode ? "main editor-main" : "main"} id="main-area" ref={content} tabIndex={-1}>
         {copiedWorkspace && ['analytics', 'quizzes', 'loyalty', 'giveaways'].includes(page) && <WorkspaceSample />}
         {page === 'overview' && <Dashboard data={data} period={period} setPeriod={setPeriod} newBot={() => setFormBot(null)} openBot={openBot} onActions={setActionBot} notify={notify} />}
         {page === 'bots' && <Bots data={data} newBot={() => setFormBot(null)} openBot={openBot} onActions={setActionBot} />}
-        {page === 'builder' && <Builder key={bot?.id} bot={bot} bots={data.bots} setBot={selectBot} update={updateBot} publish={savePublication} notify={notify} record={record} log={log} rewards={rewards} />}
+        {page === 'builder' && <Builder key={bot?.id} bot={bot} bots={data.bots} setBot={selectBot} update={updateBot} publish={savePublication} notify={notify} record={record} log={log} rewards={rewards}
+          navigation={<IconButton icon={Menu} label="Відкрити навігацію" aria-controls="primary-sidebar" aria-expanded={menu}
+            ref={navToggle} onClick={() => setMenu(true)} />} />}
         {page === 'quizzes' && <Quizzes key={bot?.id} data={data} bot={bot} bots={data.bots} setBot={selectBot} change={change} notify={notify} />}
         {page === 'loyalty' && <Loyalty key={bot?.id} data={data} bot={bot} bots={data.bots} setBot={selectBot} change={change} notify={notify} />}
         {page === 'giveaways' && <Giveaways data={data} bots={data.bots} selectedBot={bot?.id} change={change} notify={notify} />}

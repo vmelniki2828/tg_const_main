@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDownRight, CirclePlay, Grip, Hand, Link2, LocateFixed, Maximize, MessageSquare, Minus, Plus, Shapes, Trophy, Undo2, Waypoints } from 'lucide-react';
+import { ArrowDownRight, CirclePlay, Grip, Hand, Link2, LocateFixed, Maximize, MessageSquare, Minus, PanelRight, Plus, Shapes, Trophy, Undo2, Waypoints } from 'lucide-react';
 import { blockTypes } from './data';
 import { canvasGesture, clampZoom, flowBounds, flowEdgePath, flowNodeHeight, moveNode,
   nodeHeader, nodeLink, nodeLinkInset, nodePreview, nodeSummary, nodeWidth, zoomAround } from './flow-geometry';
@@ -7,7 +7,7 @@ import { connectedGroups, flowLinks } from './flow-links';
 import { blockAttachments } from './flow-content';
 import FlowBlockList from './FlowBlockList';
 import { AttachmentPreview } from './Media';
-import { Button, IconButton, SectionTabs } from './ui';
+import { Button, IconButton } from './ui';
 
 export const blockIcons = { start: CirclePlay, message: MessageSquare, quiz: Trophy, trivia: Shapes };
 const keyMovement = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] };
@@ -18,7 +18,7 @@ const nodeDimensions = {
   '--node-preview': nodePreview + 'px', '--node-link': nodeLink + 'px', '--node-link-inset': nodeLinkInset + 'px',
 };
 
-function Node({ block, point, selected, positions, incoming, select, jump, move, announce, highlight }) {
+function Node({ block, point, selected, positions, incoming, select, jump, move, edit, announce, highlight }) {
   const Icon = blockIcons[block.type];
   const media = blockAttachments(block);
   const links = flowLinks(block);
@@ -37,10 +37,10 @@ function Node({ block, point, selected, positions, incoming, select, jump, move,
       {incoming && <i className="flow-port flow-port-in" aria-hidden="true" />}
       <Icon size={16} /><span>{blockTypes[block.type]}</span><Grip size={16} />
     </button>
-    <button type="button" className="node-body" aria-pressed={selected} onClick={select}>
+    <button type="button" className="node-body" aria-pressed={selected} onClick={edit}>
       <strong>{block.title || 'Блок без назви'}</strong><span>{block.text || block.questions[0]?.text || 'Порожнє повідомлення'}</span>
     </button>
-    {media.length > 0 && <button className="node-media" type="button" onClick={select}
+    {media.length > 0 && <button className="node-media" type="button" onClick={edit}
       aria-label={'Вкладення · ' + block.title}>
       {media.slice(0, 3).map((asset, index) => <AttachmentPreview key={(asset.id || asset.thumbnail || asset.name) + ':' + index} asset={asset} />)}
       {media.length > 3 && <small>+{media.length - 3}</small>}
@@ -80,7 +80,10 @@ function Connections({ blocks, positions, selected, activeLink }) {
   </svg>;
 }
 
-export default function FlowCanvas({ blocks, selected, select, move, add, layoutPreview, canRestoreLayout, layoutVersion, changeLayout }) {
+export default function FlowCanvas({
+  blocks, selected, select, move, add, layoutPreview, canRestoreLayout, layoutVersion, changeLayout,
+  identity, actions, inspectorOpen, setInspectorOpen, renderInspector,
+}) {
   const [camera, setCamera] = useState({ zoom: 1, left: 0, top: 0 });
   const [mode, setMode] = useState('canvas');
   const [hand, setHand] = useState(false);
@@ -89,6 +92,10 @@ export default function FlowCanvas({ blocks, selected, select, move, add, layout
   const [activeLink, setActiveLink] = useState(null);
   const [announcement, announce] = useState('');
   const viewport = useRef(null);
+  const controls = useRef(null);
+  const inspector = useRef(null);
+  const inspectorToggle = useRef(null);
+  const inspectorId = useId();
   const pendingCamera = useRef(null);
   const gesture = useRef(null);
   const scaleRef = useRef(1);
@@ -194,6 +201,25 @@ export default function FlowCanvas({ blocks, selected, select, move, add, layout
       announce('Переміщено блок «' + start.block.title + '»');
     }
   }
+  useLayoutEffect(() => {
+    if (!inspectorOpen) return;
+    const surface = viewport.current;
+    const node = surface.querySelector('.flow-node.selected');
+    if (node && surface.clientWidth && inspector.current.offsetLeft >= surface.clientWidth) {
+      const clippedWidth = node.getBoundingClientRect().right - surface.getBoundingClientRect().right;
+      if (clippedWidth > 0) surface.scrollLeft += clippedWidth + 12;
+    }
+    inspector.current.focus({ preventScroll: true });
+  }, [inspectorOpen]);
+
+  function edit(id) {
+    select(id);
+    setInspectorOpen(true);
+  }
+  function closeInspector() {
+    setInspectorOpen(false);
+    inspectorToggle.current?.focus();
+  }
   function jump(id) {
     select(id);
     focusNode(byId.get(id), Math.max(zoom, .9));
@@ -201,7 +227,7 @@ export default function FlowCanvas({ blocks, selected, select, move, add, layout
   function fit() {
     const view = viewport.current;
     const scale = clampZoom(Math.min(1, (view.clientWidth - 28) / Math.max(1, bounds.right - bounds.left),
-      (view.clientHeight - 28) / Math.max(1, bounds.bottom - bounds.top)));
+      (view.clientHeight - controls.current.offsetHeight - 28) / Math.max(1, bounds.bottom - bounds.top)));
     applyCamera({ zoom: scale, left: bounds.left * scale - 14, top: bounds.top * scale - 14 });
   }
   function addBlock() {
@@ -217,60 +243,71 @@ export default function FlowCanvas({ blocks, selected, select, move, add, layout
     add(position);
   }
 
-  return <section className="flow-workspace">
-    <div className="flow-view-controls">
-      <SectionTabs label="Вигляд конструктора" values={views} value={mode} onChange={view => {
-        setActiveLink(null);
-        setMode(view);
-      }} />
-      {mode !== 'list' && !layoutPreview && <div className="row-actions">
-        <Button icon={Waypoints} disabled={blocks.length < 2} onClick={() => changeLayout('preview')}>Вирівняти блоки</Button>
-        {canRestoreLayout && <IconButton icon={Undo2} label="Повернути попереднє розташування" onClick={() => changeLayout('restore')} />}
-      </div>}
-    </div>
-    {layoutPreview && <div className="flow-layout-preview">
-      <p role="status">Компактний перегляд</p>
-      <div className="row-actions">
-        <Button onClick={() => changeLayout('cancel')}>Початкові позиції</Button>
-        <Button variant="primary" onClick={() => changeLayout('apply')}>Застосувати</Button>
-      </div>
-    </div>}
-    {mode === 'list' && <FlowBlockList blocks={blocks} selected={selected} select={select} />}
-    <div hidden={mode === 'list'}>
-      <div className="flow-controls">
-        <select aria-label="Перейти до блоку" value={selected || ''} onChange={event => jump(event.target.value)}>
-          {!selected && <option value="">Перейти до блоку</option>}
-          {blocks.map(block => <option key={block.id} value={block.id}>{block.title || 'Блок без назви'}</option>)}
+  return <section className="builder" aria-label="Конструктор сценарію">
+    <header className="builder-toolbar">
+      <div className="builder-identity">{identity}</div>
+      <div className="builder-actions">{actions}</div>
+      <div className="builder-tools">
+        <select aria-label="Вигляд конструктора" value={mode} onChange={event => {
+          setActiveLink(null);
+          setMode(event.target.value);
+        }}>
+          {views.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
-        <div className="row-actions">
-          <Button icon={Plus} onClick={addBlock}>Блок</Button>
-          <IconButton icon={LocateFixed} label="Показати вибраний блок" disabled={!selected} onClick={() => jump(selected)} />
-          <IconButton icon={Hand} label="Режим переміщення полотна" aria-pressed={hand} onClick={() => setHand(value => !value)} />
-          <div className="zoom">
-            <IconButton icon={Minus} label="Зменшити масштаб" onClick={() => zoomAt(1 / 1.2)} />
-            <span aria-label="Масштаб">{Math.round(zoom * 100)}%</span>
-            <IconButton icon={Plus} label="Збільшити масштаб" onClick={() => zoomAt(1.2)} />
-            <IconButton icon={Maximize} label="Вмістити сценарій" onClick={fit} />
+        {mode !== 'list' && <>
+          <select className="builder-block-picker" aria-label="Перейти до блоку" value={selected || ''} onChange={event => jump(event.target.value)}>
+            {!selected && <option value="">Перейти до блоку</option>}
+            {blocks.map(block => <option key={block.id} value={block.id}>{block.title || 'Блок без назви'}</option>)}
+          </select>
+          <IconButton icon={Plus} label="Додати блок" onClick={addBlock} />
+          {!layoutPreview && <IconButton icon={Waypoints} label="Вирівняти блоки" disabled={blocks.length < 2} onClick={() => changeLayout('preview')} />}
+          {canRestoreLayout && !layoutPreview && <IconButton icon={Undo2} label="Повернути попереднє розташування" onClick={() => changeLayout('restore')} />}
+        </>}
+        <IconButton icon={PanelRight} label="Редактор блоку" aria-expanded={inspectorOpen} aria-controls={inspectorId}
+          ref={inspectorToggle} onClick={inspectorOpen ? closeInspector : () => setInspectorOpen(true)} />
+      </div>
+    </header>
+    <div className={'builder-grid' + (inspectorOpen ? ' with-inspector' : '')}>
+      <div className="flow-workspace">
+        {mode === 'list' && <FlowBlockList blocks={blocks} selected={selected} select={edit} />}
+        <div className="flow-viewport" hidden={mode === 'list'}>
+          <div className={['canvas-scroll', hand && 'pan-enabled', dragging && 'is-dragging'].filter(Boolean).join(' ')}
+            ref={viewport} tabIndex={0} role="region" aria-label="Полотно конструктора"
+            onPointerDownCapture={startGesture} onPointerMove={travel}
+            onPointerUp={event => { travel(event); finish(event, true); }}
+            onPointerCancel={event => finish(event, false)} onLostPointerCapture={event => finish(event, false)}
+            onContextMenu={event => event.preventDefault()}
+            onClickCapture={event => { if (event.detail && (hand || event.ctrlKey)) event.stopPropagation(); }}>
+            <div className="canvas-spacer" style={{ width: width * zoom, height: height * zoom }}>
+              <div className="canvas" style={{ ...nodeDimensions, width, height, transform: 'scale(' + zoom + ')' }}>
+                <Connections blocks={visible} positions={positions} selected={selected} activeLink={activeLink} />
+                {visible.map(block => <Node key={block.id} block={block} point={positions.get(block.id)} selected={selected === block.id} incoming={incoming.has(block.id)}
+                  positions={positions} select={() => select(block.id)} edit={() => edit(block.id)} jump={jump} move={move} announce={announce} highlight={setActiveLink} />)}
+              </div>
+            </div>
+          </div>
+          <div className="flow-dock" ref={controls}>
+            {layoutPreview && <div className="flow-layout-preview">
+              <span role="status">Компактний перегляд</span>
+              <Button onClick={() => changeLayout('cancel')}>Початкові позиції</Button>
+              <Button variant="primary" onClick={() => changeLayout('apply')}>Застосувати</Button>
+            </div>}
+            <div className="flow-camera" role="group" aria-label="Керування полотном">
+              <IconButton icon={LocateFixed} label="Показати вибраний блок" disabled={!selected} onClick={() => jump(selected)} />
+              <IconButton icon={Hand} label="Режим переміщення полотна" aria-pressed={hand}
+                title="Рух полотна · Ctrl + ліва кнопка або права кнопка" onClick={() => setHand(value => !value)} />
+              <IconButton icon={Minus} label="Зменшити масштаб" onClick={() => zoomAt(1 / 1.2)} />
+              <span aria-label="Масштаб">{Math.round(zoom * 100)}%</span>
+              <IconButton icon={Plus} label="Збільшити масштаб" onClick={() => zoomAt(1.2)} />
+              <IconButton icon={Maximize} label="Вмістити сценарій" onClick={fit} />
+            </div>
           </div>
         </div>
       </div>
-      <div className="flow-help">{mode === 'branch' ? <>У гілці {visible.length} блоків · у сценарії {blocks.length}</> :
-        <>Коліщатко — масштаб · Ctrl + ліва кнопка або права кнопка — рух полотна · Заголовок — рух блоку</>}</div>
-      <div className={['canvas-scroll', hand && 'pan-enabled', dragging && 'is-dragging'].filter(Boolean).join(' ')}
-        ref={viewport} tabIndex={0} role="region" aria-label="Полотно конструктора"
-        onPointerDownCapture={startGesture} onPointerMove={travel}
-        onPointerUp={event => { travel(event); finish(event, true); }}
-        onPointerCancel={event => finish(event, false)} onLostPointerCapture={event => finish(event, false)}
-        onContextMenu={event => event.preventDefault()}
-        onClickCapture={event => { if (event.detail && (hand || event.ctrlKey)) event.stopPropagation(); }}>
-        <div className="canvas-spacer" style={{ width: width * zoom, height: height * zoom }}>
-          <div className="canvas" style={{ ...nodeDimensions, width, height, transform: 'scale(' + zoom + ')' }}>
-            <Connections blocks={visible} positions={positions} selected={selected} activeLink={activeLink} />
-            {visible.map(block => <Node key={block.id} block={block} point={positions.get(block.id)} selected={selected === block.id} incoming={incoming.has(block.id)}
-              positions={positions} select={() => select(block.id)} jump={jump} move={move} announce={announce} highlight={setActiveLink} />)}
-          </div>
-        </div>
-      </div>
+      <aside className="inspector" id={inspectorId} ref={inspector} hidden={!inspectorOpen} tabIndex={-1}
+        aria-label="Редактор блоку" onKeyDown={event => { if (event.key === 'Escape') closeInspector(); }}>
+        {inspectorOpen && renderInspector(closeInspector)}
+      </aside>
     </div>
     <span className="sr-only" role="status">{announcement}</span>
   </section>;

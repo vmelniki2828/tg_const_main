@@ -3,7 +3,7 @@ import { ArrowRight, Copy, History, Link2, Play, Plus, Rocket, RotateCcw, Send, 
 import { blockTypes, date, newBlock, sources, uid } from './data';
 import { loyaltyTarget, startTarget, webUrl } from './domain';
 import { Attachment, MediaField } from './Media';
-import { BotMark, BotSelect, Button, Confirm, Empty, Field, IconButton, Modal, PageHeader, Status } from './ui';
+import { BotSelect, Button, Confirm, Empty, Field, IconButton, Modal, PageHeader, Status } from './ui';
 import FlowCanvas, { blockIcons } from './FlowCanvas';
 import { arrangeBlocks, suggestCompactLayout } from './arrange-flow';
 import { attachmentsOf as attachments } from './flow-content';
@@ -40,15 +40,19 @@ function QuestionFields({ questions, onChange, notify }) {
   </div>;
 }
 
-function BlockInspector({ block, blocks, update, remove, notify }) {
-  if (!block) return <aside className="inspector"><Empty title="Оберіть блок" description="Натисніть блок на полотні, щоб редагувати його." /></aside>;
+function BlockInspector({ block, blocks, update, remove, notify, close }) {
   function patchButton(id, patch) {
     update({ buttons: block.buttons.map(button => button.id === id ? { ...button, ...patch } : button) });
   }
-  return <aside className="inspector">
-    <div className="inspector-heading"><div><span className="eyebrow">{blockTypes[block.type]}</span><h2>Редагування блоку</h2></div>
-      {block.type !== 'start' && <IconButton icon={Trash2} label="Видалити блок" onClick={remove} />}</div>
-    <div className="inspector-body">
+  return <>
+    <div className="inspector-heading">
+      <div>{block && <span className="eyebrow">{blockTypes[block.type]}</span>}<h2>Редагування блоку</h2></div>
+      <div className="row-actions">
+        {block && block.type !== 'start' && <IconButton icon={Trash2} label="Видалити блок" onClick={remove} />}
+        <IconButton icon={X} label="Закрити редактор блоку" onClick={close} />
+      </div>
+    </div>
+    {!block ? <Empty title="Оберіть блок" description="Натисніть блок на полотні, щоб редагувати його." /> : <div className="inspector-body">
       <Field label="Назва блоку"><input value={block.title} onChange={e => update({ title: e.target.value })} /></Field>
       <Field label="Повідомлення" help="Посилання у тексті має формат [назва](https://example.com)."><textarea rows={4} value={block.text} onChange={e => update({ text: e.target.value })} /></Field>
       <MediaField value={attachments(block)} onChange={assets => update({ assets })} notify={notify} />
@@ -78,8 +82,8 @@ function BlockInspector({ block, blocks, update, remove, notify }) {
         {(button.url || button.target === 'url') && <Field label="Посилання"><input type="url" placeholder="https://example.com" value={button.url} onChange={e => patchButton(button.id, { url: e.target.value })} /></Field>}
       </fieldset>)}
       <Button icon={Plus} onClick={() => update({ buttons: [...block.buttons, { id: uid(), label: 'Нова кнопка', target: '', url: '' }] })}>Додати кнопку</Button>
-    </div>
-  </aside>;
+    </div>}
+  </>;
 }
 
 export function TestChat({ bot, close, record, log, rewards, start = '', label = 'Чернетка' }) {
@@ -201,8 +205,9 @@ export function TestChat({ bot, close, record, log, rewards, start = '', label =
   </Modal>;
 }
 
-export default function Builder({ bot, bots, setBot, update, publish, notify, record, log, rewards }) {
+export default function Builder({ bot, bots, setBot, update, publish, notify, record, log, rewards, navigation }) {
   const [selected, setSelected] = useState(null);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [preview, setPreview] = useState('');
   const [previewOptions, setPreviewOptions] = useState(false);
   const [source, setSource] = useState(sources[0]);
@@ -247,6 +252,7 @@ export default function Builder({ bot, bots, setBot, update, publish, notify, re
     if (layoutPreview) setLayoutPreview(current => new Map(current).set(next.id, add));
     update(bot.id, { blocks: [...blocks, next] });
     setSelected(next.id);
+    setInspectorOpen(true);
     setAdd(null);
   }
   const changed = JSON.stringify(bot.blocks) !== JSON.stringify(bot.published);
@@ -255,24 +261,28 @@ export default function Builder({ bot, bots, setBot, update, publish, notify, re
   const param = source + ':' + (preview === 'published' ? publishedTarget : startBlock);
   const linked = window.location.origin + '/#preview/' + bot.id + '?' + new URLSearchParams({ start: source + ':' + publishedTarget });
   return <>
-    <PageHeader title="Конструктор" description="Блоки, кнопки та переходи у сценарії бота.">
-      <BotSelect bots={bots} value={bot.id} onChange={setBot} />
-      <Button icon={History} onClick={() => setVersions(true)}>Версії</Button>
-      <Button icon={Play} onClick={() => setPreviewOptions(true)}>Тестовий чат</Button>
-      <Button variant="primary" icon={Rocket} onClick={() => publish(bot.id)}>Опублікувати</Button>
-    </PageHeader>
-    <div className="builder panel">
-      <div className="builder-toolbar">
-        <div className="builder-name"><BotMark bot={bot} /><div><strong>{bot.name}</strong><small>{changed ? 'Зміни в чернетці' : 'Опубліковано · версія ' + bot.revision}</small></div><Status value={bot.status} /></div>
-      </div>
-      <div className="builder-grid">
-        <FlowCanvas blocks={layoutPreview ? withLayout(layoutPreview) : blocks}
-          selected={selectedBlock?.id} select={setSelected} move={moveBlock} add={setAdd}
-          layoutPreview={Boolean(layoutPreview)} canRestoreLayout={Boolean(previousLayout)}
-          layoutVersion={layoutVersion} changeLayout={changeLayout} />
-        <BlockInspector block={selectedBlock} blocks={blocks} update={patch => edit(selectedBlock.id, patch)} remove={() => setDeleteBlock(true)} notify={notify} />
-      </div>
-    </div>
+    <FlowCanvas blocks={layoutPreview ? withLayout(layoutPreview) : blocks}
+      selected={selectedBlock?.id} select={setSelected} move={moveBlock} add={setAdd}
+      layoutPreview={Boolean(layoutPreview)} canRestoreLayout={Boolean(previousLayout)}
+      layoutVersion={layoutVersion} changeLayout={changeLayout}
+      identity={<>
+        {navigation}
+        <h1 className="sr-only">Конструктор</h1>
+        <BotSelect bots={bots} value={bot.id} onChange={setBot} />
+        <span className="builder-status">
+          <Status value={bot.status} />
+          <small>{changed ? 'Зміни в чернетці' : 'Версія ' + bot.revision}</small>
+        </span>
+      </>}
+      actions={<>
+        <IconButton icon={History} label="Версії" onClick={() => setVersions(true)} />
+        <IconButton icon={Play} label="Тестовий чат" onClick={() => setPreviewOptions(true)} />
+        <Button className="builder-publish" variant="primary" icon={Rocket} aria-label="Опублікувати" title="Опублікувати"
+          onClick={() => publish(bot.id)}><span>Опублікувати</span></Button>
+      </>}
+      inspectorOpen={inspectorOpen} setInspectorOpen={setInspectorOpen}
+      renderInspector={close => <BlockInspector block={selectedBlock} blocks={blocks} update={patch => edit(selectedBlock.id, patch)}
+        remove={() => setDeleteBlock(true)} notify={notify} close={close} />} />
     {add && <Modal title="Додати блок" close={() => setAdd(null)}>
       <div className="choice-list">{['message','quiz','trivia'].map(type => { const Icon = blockIcons[type]; return <button type="button" key={type} onClick={() => insert(type)}><span className="metric-icon tone-blue"><Icon size={19} /></span><strong>{blockTypes[type]}</strong><ArrowRight size={17} /></button>; })}</div>
     </Modal>}
