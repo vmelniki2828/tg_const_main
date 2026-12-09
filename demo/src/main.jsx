@@ -2,7 +2,7 @@ import { errorText, eventTitle, getLanguage, subscribeLanguage, t } from './i18n
 import LanguageSelect from './LanguageSelect';
 import React, { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, ArrowRight, BarChart3, Bell, Bot, ChevronDown, ChevronRight, CircleCheck, Database, FlaskConical, Gift, LayoutDashboard, LogOut, Menu, Pause, Play, Search, Settings, Settings2, ShieldCheck, Trash2, Trophy, Waypoints, X } from 'lucide-react';
+import { Activity, ArrowRight, BarChart3, Bell, Bot, ChevronDown, ChevronRight, CircleCheck, Database, FlaskConical, Gift, LayoutDashboard, LogOut, Menu, Pause, Play, Search, Settings, Settings2, ShieldCheck, Trash2, Ticket, Trophy, Waypoints, X } from 'lucide-react';
 import '@fontsource-variable/inter';
 import './styles.css';
 import { createDemo, date, day, makeBot, periods, telegramHandle, uid } from './data';
@@ -11,6 +11,7 @@ import Builder, { TestChat } from './Builder';
 import Analytics from './Analytics';
 import { Loyalty, Quizzes } from './Campaigns';
 import Giveaways from './Giveaways';
+import Vouchers from './Vouchers';
 import { BotForm, Bots, initials, Login, Settings as WorkspaceSettings, Team } from './Management';
 import { BotMark, Brand, Button, Confirm, Empty, IconButton, Modal } from './ui';
 import { advanceJobs, chatRewards, logChat, migrateDemo, publishScenario, recordAttempt } from './domain';
@@ -24,7 +25,7 @@ const Archive = lazy(() => import('./Archive'));
 const platformPages = [
   ['overview', 'Огляд', LayoutDashboard], ['bots', 'Мої боти', Bot], ['builder', 'Конструктор', Waypoints],
   ['quizzes', 'Квізи та вікторини', Trophy], ['loyalty', 'Лояльність', Gift], ['giveaways', 'Розіграші', Gift],
-  ['analytics', 'Аналітика', BarChart3],
+  ['vouchers', 'Ваучери', Ticket], ['analytics', 'Аналітика', BarChart3],
   ...(copiedWorkspace ? [['archive', 'Архів даних', Database]] : []),
 ];
 const managementPages = [['team', 'Команда й доступ', ShieldCheck], ['settings', 'Налаштування', Settings]];
@@ -278,7 +279,7 @@ function App({ store, snapshot }) {
       </header>}
       <WorkspaceStatus snapshot={snapshot} store={store} />
       <main className={editorMode ? "main editor-main" : "main"} id="main-area" ref={content} tabIndex={-1}>
-        {copiedWorkspace && ['analytics', 'quizzes', 'loyalty', 'giveaways'].includes(page) && <WorkspaceSample />}
+        {copiedWorkspace && ['analytics', 'quizzes', 'loyalty', 'giveaways', 'vouchers'].includes(page) && <WorkspaceSample />}
         {page === 'overview' && <Dashboard data={data} period={period} setPeriod={setPeriod} newBot={() => setFormBot(null)} openBot={openBot} onActions={setActionBot} notify={notify} />}
         {page === 'bots' && <Bots data={data} newBot={() => setFormBot(null)} openBot={openBot} onActions={setActionBot} />}
         {page === 'builder' && <Builder key={JSON.stringify([bot?.id, focusBlock])} focusBlock={focusBlock} bot={bot} bots={data.bots} setBot={selectBot} update={updateBot} publish={savePublication} notify={notify} record={record} log={log} rewards={rewards}
@@ -287,6 +288,7 @@ function App({ store, snapshot }) {
         {page === 'quizzes' && <Quizzes key={bot?.id} data={data} bot={bot} bots={data.bots} setBot={selectBot} change={change} notify={notify} />}
         {page === 'loyalty' && <Loyalty key={bot?.id} data={data} bot={bot} bots={data.bots} setBot={selectBot} change={change} notify={notify} />}
         {page === 'giveaways' && <Giveaways data={data} bots={data.bots} selectedBot={bot?.id} change={change} notify={notify} />}
+        {page === 'vouchers' && <Vouchers key={bot?.id} data={data} bot={bot} query={location.query} change={change} notify={notify} />}
         {page === 'analytics' && <Analytics data={data} bot={bot} bots={data.bots} setBot={selectBot} notify={notify} />}
         {page === 'archive' && <Suspense fallback={<p role="status">{t("Завантажуємо архів…")}</p>}>
           <Archive key={location.query} bots={data.bots} query={location.query} />

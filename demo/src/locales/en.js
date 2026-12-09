@@ -717,5 +717,13 @@ export default {
   "Назва або текст запитання": "Name or question text",
   "Пошук розіграшів": "Search giveaways",
   "Назва, опис або бот": "Name, description, or bot",
-  "Статистика": "Statistics"
+  "Статистика": "Statistics",
+  "Запаси кодів для квізів, вікторин і програми лояльності.": "Voucher stock for quizzes, trivia, and the loyalty program.",
+  "Керувати ваучерами": "Manage vouchers",
+  "Усі запаси": "All pools",
+  "Тип запасу": "Pool type",
+  "Усі типи": "All types",
+  "Пошук запасу": "Find a voucher pool",
+  "Назва квізу, вікторини або періоду": "Quiz, trivia, or period name",
+  "Запаси ваучерів": "Voucher pools"
 };

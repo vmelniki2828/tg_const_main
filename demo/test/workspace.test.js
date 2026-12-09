@@ -4,6 +4,7 @@ import ExcelJS from 'exceljs';
 import { createDemo, periods, workbookBuffer } from '../src/data.js';
 import { advanceJobs, cancelJob, chatRewards, fillWinners, logChat, migrateDemo, newJob, prizeSlots, publishScenario, recordAttempt, setWinner, startTarget } from '../src/domain.js';
 import { loyaltyPeriods, saveLoyaltyPeriod } from '../src/loyalty-periods.js';
+import { voucherPools, vouchersHref } from '../src/voucher-pools.js';
 import { makeDemoCredential, readWorkspace, saveWorkspace, validDemoPassword } from '../src/local-store.js';
 import { periodBounds, reportActivity, reportSheets } from '../src/reports.js';
 
@@ -102,6 +103,27 @@ test('custom loyalty periods drive checks and retain their voucher scope when ed
   assert.ok(next.checks[botId].selected.includes(scope));
   assert.equal(next.codes.find(code => code.usedBy === 'early').scope, scope);
   assert.equal(next.codes.filter(code => code.usedBy === 'ready').length, 1);
+});
+
+test('voucher pool overview groups existing stock by bot and shows destinations with no codes', () => {
+  const published = [{ id: 'weekly', type: 'quiz', title: 'Published quiz' }];
+  const bot = { id: 'one', published, blocks: [
+    { ...published[0], title: 'Draft quiz title' }, { id: 'trivia', type: 'trivia', title: 'Trivia' },
+  ] };
+  const config = saveLoyaltyPeriod({ rewards: {} }, 'period-test', {
+    name: 'Loyal member', amount: 2, unit: 'day', enabled: false, message: '',
+  });
+  const codes = [
+    { botId: 'one', scope: 'weekly', usedBy: 'member' },
+    { botId: 'one', scope: 'weekly', usedBy: '' },
+    { botId: 'two', scope: 'weekly', usedBy: '' },
+    { botId: 'one', scope: 'period-test', usedBy: '' },
+  ];
+  const pools = voucherPools(bot, config, codes);
+  assert.deepEqual(pools.map(({ name, kind, available, used }) => [name, kind, available, used]), [
+    ['Draft quiz title', 'quiz', 1, 1], ['Trivia', 'trivia', 0, 0], ['Loyal member', 'loyalty', 1, 0],
+  ]);
+  assert.equal(vouchersHref(bot.id, 'loyalty', '24 години'), '#vouchers/one?kind=loyalty&scope=24+%D0%B3%D0%BE%D0%B4%D0%B8%D0%BD%D0%B8');
 });
 
 test('publication validates transitions and keeps a detached history snapshot', () => {

@@ -201,6 +201,7 @@ button.table-bot:hover strong { color: var(--primary-dark); text-decoration: und
 .archive-filters { align-items: end; }
 .archive-filters .field { flex: 0 1 16rem; }
 .archive-filters input { width: 100%; }
+.voucher-pool-filters { padding-block-start: 14px; }
 [aria-label="Сторінки архіву"] button[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
 .workspace-sample { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
 .workspace-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 16px; background: #eef3fd; color: #214577; font-size: 13px; }

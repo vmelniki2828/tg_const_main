@@ -1,80 +1,18 @@
 import { locale, messageError, t } from './i18n.js';
 import React, { useState } from 'react';
-import { CalendarDays, ChevronRight, Download, FileUp, Play, Plus, Search, Settings2, Square, Trash2, Trophy } from 'lucide-react';
-import { blockTypes, date, day, exportExcel, exportWorkbook, importCsv, number, periods, telegramHandle, uid } from './data';
+import { CalendarDays, ChevronRight, Download, Play, Plus, Search, Settings2, Square, Trophy } from 'lucide-react';
+import { blockTypes, date, day, exportWorkbook, number, periods, telegramHandle, uid } from './data';
 import { AUTO_CHECK_INTERVAL, cancelJob, newJob } from './domain';
-import { BotSelect, Button, Confirm, DataTable, Empty, Field, IconButton, PageHeader, PanelHeader, SearchField, SectionTabs, Status } from './ui';
+import { BotSelect, Button, DataTable, Empty, Field, IconButton, PageHeader, PanelHeader, SearchField, SectionTabs, Status } from './ui';
 import AttemptDetails from './AttemptDetails';
+import CodeInventory, { downloadReport } from './CodeInventory';
+import { interactiveBlocks, vouchersHref } from './voucher-pools.js';
 import QuizDraftForm from './QuizDraftForm';
 import LoyaltyPeriodForm from './LoyaltyPeriodForm';
 import { formatPeriodDuration, loyaltyPeriods, periodName, saveLoyaltyPeriod } from './loyalty-periods.js';
 import { matchesSearch } from './list-search.js';
 import { createQuizDraft } from './quiz-draft.js';
 import { archiveHref } from './workspace-api';
-
-async function downloadReport(notify, name, headers, rows) {
-  try { await exportExcel(name, headers, rows); notify("Звіт завантажено"); }
-  catch { notify("Не вдалося створити звіт"); }
-}
-
-export function CodeInventory({ data, bot, scope, change, notify, rewardPeriod }) {
-  const [text, setText] = useState('');
-  const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState('all');
-  const [confirm, setConfirm] = useState(false);
-  const codes = data.codes.filter(code => code.botId === bot.id && code.scope === scope);
-  const filtered = codes.filter(code => code.code.toLowerCase().includes(query.toLowerCase()) && (filter === 'all' || Boolean(code.usedBy) === (filter === 'used')));
-  const available = codes.filter(code => !code.usedBy).length;
-  const scopeName = rewardPeriod ? periodName(rewardPeriod) : bot.blocks.find(block => block.id === scope)?.title || "Ваучери";
-  function add(raw) {
-    const values = importCsv(raw).flatMap(row => row.length === 1 ? row[0].split(/\s+/) : [row[0]])
-      .filter(code => code && !/^(?:code|promocode|promo_code|voucher|промокод|код|ваучер)$/i.test(code));
-    let added = 0;
-    change(state => {
-      const unseen = new Set(state.codes.map(code => code.code.toUpperCase()));
-      const additions = [];
-      for (const code of values) {
-        if (unseen.has(code.toUpperCase())) continue;
-        unseen.add(code.toUpperCase());
-        additions.push({ id: uid(), code, botId: bot.id, scope, usedBy: '', when: day(0) });
-      }
-      added = additions.length;
-      return added ? { ...state, codes: [...state.codes, ...additions] } : state;
-    }, "Імпортовано ваучери · " + scopeName);
-    if (!added) { notify("Нових кодів немає"); return; }
-    setText('');
-    notify(t("Додано кодів: ") + added);
-  }
-  return <section className="panel inventory">
-    <PanelHeader title={t("Ваучери")} detail={number(available) + t(" доступно · ") + number(codes.length - available) + t(" видано")}>
-      <Button icon={Download} onClick={() => downloadReport(notify, 'brandbot-vouchers', [t("Код"), t("Статус"), t("Учасник")], codes.map(code => [code.code, code.usedBy ? t("Видано") : t("Доступний"), code.usedBy]))}>Excel</Button>
-      {data.archive && (!rewardPeriod || periods.includes(scope)) && <a className="button secondary" href={archiveHref(rewardPeriod ? 'loyalty' : 'codes', bot.id, '', scope)}>{t("Ваучери в архіві")}</a>}
-    </PanelHeader>
-    <div className="inventory-form">
-      <form className="inline-input" onSubmit={e => { e.preventDefault(); add(text); }}>
-        <input aria-label={t("Вставити коди")} placeholder={t("Вставте коди через пробіл")} value={text} onChange={event => setText(event.target.value)} />
-        <Button type="submit" icon={Plus} disabled={!text.trim()}>{t("Додати")}</Button>
-      </form>
-      <label className="upload-button"><FileUp size={17} /> {t("Імпорт CSV")}<input type="file" accept=".csv,.txt,text/csv,text/plain" onChange={async event => {
-        const field = event.currentTarget, file = field.files[0];
-        if (file) { try { add(await file.text()); } catch { notify("Не вдалося прочитати CSV"); } }
-        field.value = '';
-      }} /></label>
-      <IconButton icon={Trash2} label={t("Видалити доступні ваучери")} onClick={() => setConfirm(true)} disabled={!available} />
-    </div>
-    {!!codes.length && <div className="table-filters">
-      <label className="search-field"><Search size={17} /><input type="search" aria-label={t("Пошук ваучера")} placeholder={t("Пошук за кодом")} value={query} onChange={e => setQuery(e.target.value)} /></label>
-      <select aria-label={t("Статус ваучера")} value={filter} onChange={e => setFilter(e.target.value)}><option value="all">{t("Усі статуси")}</option><option value="available">{t("Доступні")}</option><option value="used">{t("Видані")}</option></select>
-    </div>}
-    <DataTable label={t("Ваучери")} headings={[t("Код"), t("Статус"), t("Користувач")]} empty={!filtered.length}>
-      {filtered.map(code => <tr key={code.id}><th scope="row"><code>{code.code}</code></th>
-        <td><Status value={code.usedBy ? 'draft' : 'active'} label={code.usedBy ? t("Видано") : t("Доступний")} /></td>
-        <td>{data.people.find(person => person.botId === bot.id && person.id === code.usedBy)?.name || (code.usedBy ? code.usedBy : '—')}</td></tr>)}
-    </DataTable>
-    {confirm && <Confirm close={() => setConfirm(false)} title={t("Видалити доступні ваучери?")} text={available + t(" кодів буде видалено.")}
-      onConfirm={() => { change(state => ({ ...state, codes: state.codes.filter(code => code.botId !== bot.id || code.scope !== scope || code.usedBy) }), "Видалено доступні ваучери"); notify("Доступні ваучери видалено"); }} />}
-  </section>;
-}
 
 export function Quizzes({ data, bot, bots, setBot, change, notify }) {
   const [type, setType] = useState('quiz');
@@ -86,7 +24,7 @@ export function Quizzes({ data, bot, bots, setBot, change, notify }) {
   const [creating, setCreating] = useState(false);
   const [blockQuery, setBlockQuery] = useState('');
   if (!bot) return <><PageHeader title={t("Квізи та вікторини")} /><Empty title={t("Спочатку створіть бота")} /></>;
-  const blocks = [...new Map([...bot.published, ...bot.blocks].filter(block => block.type === type).map(block => [block.id, block])).values()];
+  const blocks = interactiveBlocks(bot, type);
   const visible = blocks.filter(block => matchesSearch(blockQuery, block.title, block.text,
     ...(block.questions || []).map(question => question.text)));
   const block = visible.find(block => block.id === selected) || visible[0];
@@ -149,6 +87,7 @@ export function Quizzes({ data, bot, bots, setBot, change, notify }) {
             <div className="row-actions">
               {!published.has(block.id) && <Status value="draft" />}
               <a className="button secondary" href={builder}><Settings2 size={17} /> {t("Редагувати сценарій")}</a>
+              {tab === 'codes' && <a className="button secondary" href={vouchersHref(bot.id, type, block.id)}>{t('Керувати ваучерами')}</a>}
               {data.archive && <a className="button secondary" href={archiveHref(type === 'trivia' ? 'trivia' : 'attempts', bot.id, '', block.id)}>{t("Спроби в архіві")}</a>}
             </div>
           </PanelHeader>
@@ -249,6 +188,7 @@ export function Loyalty({ data, bot, bots, setBot, change, notify }) {
         {period && <section className="panel">
           <PanelHeader title={t('Винагорода · ') + periodName(period)} detail={period.name ? formatPeriodDuration(period.duration) : undefined}>
             <div className="row-actions">
+              <a className="button secondary" href={vouchersHref(bot.id, 'loyalty', period.id)}>{t('Керувати ваучерами')}</a>
               <Button icon={Settings2} onClick={() => setEditing(period.id)}>{t('Налаштувати період')}</Button>
               <Button icon={Play} onClick={() => start(period.id)} disabled={!config.enabled || !period.enabled || running}>{t('Перевірити цей період')}</Button>
             </div>
