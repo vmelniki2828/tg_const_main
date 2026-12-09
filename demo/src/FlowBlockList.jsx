@@ -1,3 +1,4 @@
+import { locale, t } from './i18n.js';
 import React, { useState } from 'react';
 import { ChevronRight, Search } from 'lucide-react';
 import { blockTypes } from './data';
@@ -5,24 +6,24 @@ import { Empty } from './ui';
 
 export default function FlowBlockList({ blocks, selected, select }) {
   const [query, setQuery] = useState('');
-  const term = query.trim().toLocaleLowerCase('uk');
+  const term = query.trim().toLocaleLowerCase(locale());
   const results = term ? blocks.filter(block => [
-    block.title, block.text, blockTypes[block.type],
+    block.title, block.text, t(blockTypes[block.type]),
     ...block.questions.map(question => question.text), ...block.buttons.map(button => button.label),
-  ].some(text => text?.toLocaleLowerCase('uk').includes(term))) : blocks;
+  ].some(text => text?.toLocaleLowerCase(locale()).includes(term))) : blocks;
   return <div className="flow-block-list">
     <label className="search-field"><Search size={17} />
-      <input type="search" aria-label="Знайти блок за назвою чи текстом" placeholder="Назва блоку або текст"
+      <input type="search" aria-label={t("Знайти блок за назвою чи текстом")} placeholder={t("Назва блоку або текст")}
         value={query} onChange={event => setQuery(event.target.value)} />
     </label>
-    <p className="muted" role="status">Блоків у списку — {results.length} з {blocks.length}</p>
-    {results.length ? <ul aria-label="Блоки сценарію">
+    <p className="muted" role="status">{t("Блоків у списку — {shown} з {total}", { shown: results.length, total: blocks.length })}</p>
+    {results.length ? <ul aria-label={t("Блоки сценарію")}>
       {results.map(block => <li key={block.id}>
         <button type="button" aria-pressed={block.id === selected} onClick={() => select(block.id)}>
-          <span><strong>{block.title || 'Блок без назви'}</strong><small>{blockTypes[block.type]} · {block.text || block.questions[0]?.text || 'Порожнє повідомлення'}</small></span>
+          <span><strong>{block.title || t("Блок без назви")}</strong><small>{t(blockTypes[block.type])} · {block.text || block.questions[0]?.text || t("Порожнє повідомлення")}</small></span>
           <ChevronRight size={17} />
         </button>
       </li>)}
-    </ul> : <Empty title="Блоків не знайдено" />}
+    </ul> : <Empty title={t("Блоків не знайдено")} />}
   </div>;
 }

@@ -1,3 +1,4 @@
+import { locale, t } from './i18n.js';
 import React, { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { date, number, telegramHandle } from './data';
@@ -11,12 +12,12 @@ const recordName = row => row.name || row.personId || dash;
 const renderPerson = row => <>{recordName(row)}{row.handle && <small className="table-sub">{telegramHandle(row.handle)}</small>}</>;
 const renderAttempt = row => [
   renderPerson(row), row.blockId || dash, date(row.when),
-  <Status value={row.success ? 'active' : 'draft'} label={row.success ? 'Успішно' : 'Не пройдено'} />,
+  <Status value={row.success ? 'active' : 'draft'} label={row.success ? t("Успішно") : t("Не пройдено")} />,
   Number.isFinite(row.score) ? row.score + '%' : dash,
 ];
 const renderCode = row => [
-  <code>{row.code}</code>, row.scope || dash,
-  <Status value={row.used || row.usedBy ? 'active' : 'draft'} label={row.used || row.usedBy ? 'Видано' : 'Доступний'} />,
+  <code>{row.code}</code>, t(row.scope) || dash,
+  <Status value={row.used || row.usedBy ? 'active' : 'draft'} label={row.used || row.usedBy ? t("Видано") : t("Доступний")} />,
   row.usedBy || dash, date(row.when),
 ];
 const resultColumns = ['Учасник', 'Блок', 'Дата', 'Результат', 'Бал'];
@@ -26,8 +27,8 @@ const collections = {
   people: {
     title: 'Учасники', search: 'Ім’я, Telegram або ID',
     headings: ['Учасник', 'Telegram ID', 'Джерело', 'Остання активність', 'Маршрут'],
-    cells: row => [renderPerson(row), row.id, row.source || dash, date(row.lastSeen),
-      row.botId && /^\d+$/.test(row.id) ? <a href={archiveHref('activity', row.botId, row.id)}>Відкрити маршрут</a> : dash],
+    cells: row => [renderPerson(row), row.id, t(row.source) || dash, date(row.lastSeen),
+      row.botId && /^\d+$/.test(row.id) ? <a href={archiveHref('activity', row.botId, row.id)}>{t("Відкрити маршрут")}</a> : dash],
   },
   attempts: { title: 'Квізи', search: 'Telegram ID або ID блоку', headings: resultColumns, cells: renderAttempt, details: true },
   trivia: { title: 'Вікторини', search: 'Telegram ID або ID блоку', headings: resultColumns, cells: renderAttempt, details: true },
@@ -35,16 +36,15 @@ const collections = {
   loyalty: { title: 'Ваучери лояльності', search: 'Код або Telegram ID', headings: codeColumns, cells: renderCode },
   activity: {
     title: 'Маршрути', search: 'Telegram ID', headings: ['Дата', 'Telegram ID', 'Подія', 'Блок', 'Кнопка'],
-    cells: row => [dateTime(row.when), row.personId || dash, eventLabels[row.type] || row.type || dash,
+    cells: row => [dateTime(row.when), row.personId || dash, t(eventLabels[row.type]) || row.type || dash,
       row.blockTitle || row.blockId || dash, row.buttonTitle || row.buttonId || dash],
   },
 };
 const tabs = Object.entries(collections).map(([key, { title }]) => [key, title]);
-const dateTimeFormatter = new Intl.DateTimeFormat('uk-UA', { dateStyle: 'short', timeStyle: 'medium' });
 
 function dateTime(value) {
   const parsed = new Date(value || NaN);
-  return Number.isFinite(parsed.getTime()) ? dateTimeFormatter.format(parsed) : dash;
+  return Number.isFinite(parsed.getTime()) ? parsed.toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'medium' }) : dash;
 }
 
 function filtersFromQuery(query) {
@@ -77,11 +77,11 @@ function useArchivePage(filters, retry) {
 
 function ArchiveResults({ bots, filters, state, onPage, retry, openAttempt }) {
   const config = collections[filters.collection];
-  if (!loadable(filters)) return <Empty title="Оберіть бота й введіть Telegram ID" description="Так можна знайти маршрут конкретного учасника." />;
-  if (!state) return <p className="panel-inset muted" role="status">Завантажуємо записи…</p>;
+  if (!loadable(filters)) return <Empty title={t("Оберіть бота й введіть Telegram ID")} description={t("Так можна знайти маршрут конкретного учасника.")} />;
+  if (!state) return <p className="panel-inset muted" role="status">{t("Завантажуємо записи…")}</p>;
   if (state.error) return <div className="panel-inset stack tight">
-    <p role="alert">Не вдалося завантажити архів. Спробуйте знову або уточніть фільтр.</p>
-    <Button onClick={retry}>Спробувати ще раз</Button>
+    <p role="alert">{t("Не вдалося завантажити архів. Спробуйте знову або уточніть фільтр.")}</p>
+    <Button onClick={retry}>{t("Спробувати ще раз")}</Button>
   </div>;
 
   const { items, total, page, pageSize } = state.result;
@@ -89,24 +89,24 @@ function ArchiveResults({ bots, filters, state, onPage, retry, openAttempt }) {
   const previousDisabled = state.loading || page === 1;
   const nextDisabled = state.loading || page === lastPage;
   const labels = new Map(bots.map(bot => [bot.id, bot.name]));
-  const headings = [...config.headings, 'Бот', ...(config.details ? [''] : [])];
+  const headings = [...config.headings, t("Бот"), ...(config.details ? [''] : [])];
   return <>
-    <p className="panel-inset muted" role="status">{state.loading ? 'Завантажуємо записи…' : 'Записів: ' + number(total)}</p>
-    <DataTable label={config.title} headings={headings} empty={!items.length}>
+    <p className="panel-inset muted" role="status">{state.loading ? t("Завантажуємо записи…") : t("Записів: ") + number(total)}</p>
+    <DataTable label={t(config.title)} headings={headings} empty={!items.length}>
       {items.map(row => {
         const [first, ...remaining] = config.cells(row);
         return <tr key={row.recordId}>
           <th scope="row">{first}</th>
           {remaining.map((cell, index) => <td key={index}>{cell}</td>)}
           <td>{labels.get(row.botId) || row.botId || dash}</td>
-          {config.details && <td><IconButton icon={ChevronRight} label={'Деталі · ' + recordName(row)} onClick={() => openAttempt(row)} /></td>}
+          {config.details && <td><IconButton icon={ChevronRight} label={t("Деталі · ") + recordName(row)} onClick={() => openAttempt(row)} /></td>}
         </tr>;
       })}
     </DataTable>
-    {lastPage > 1 && <nav className="panel-inset row-actions" aria-label="Сторінки архіву">
-      <Button icon={ChevronLeft} aria-disabled={previousDisabled} onClick={() => { if (!previousDisabled) onPage(page - 1); }}>Назад</Button>
-      <span className="muted">Сторінка {number(page)} з {number(lastPage)}</span>
-      <Button icon={ChevronRight} aria-disabled={nextDisabled} onClick={() => { if (!nextDisabled) onPage(page + 1); }}>Далі</Button>
+    {lastPage > 1 && <nav className="panel-inset row-actions" aria-label={t("Сторінки архіву")}>
+      <Button icon={ChevronLeft} aria-disabled={previousDisabled} onClick={() => { if (!previousDisabled) onPage(page - 1); }}>{t("Назад")}</Button>
+      <span className="muted">{t("Сторінка {page} з {total}", { page: number(page), total: number(lastPage) })}</span>
+      <Button icon={ChevronRight} aria-disabled={nextDisabled} onClick={() => { if (!nextDisabled) onPage(page + 1); }}>{t("Далі")}</Button>
     </nav>}
   </>;
 }
@@ -128,25 +128,25 @@ export default function Archive({ bots, query }) {
   }
 
   return <>
-    <PageHeader title="Архів даних" description="Історичні записи з локальної копії бази." />
+    <PageHeader title={t("Архів даних")} description={t("Історичні записи з локальної копії бази.")} />
     <section className="panel">
-      <PanelHeader title={config.title} />
+      <PanelHeader title={t(config.title)} />
       <div className="panel-inset">
-        <SectionTabs label="Колекція архіву" values={tabs} value={filters.collection} onChange={collection => {
+        <SectionTabs label={t("Колекція архіву")} values={tabs} value={filters.collection} onChange={collection => {
           setInput('');
           apply({ collection, q: '', scope: '' });
         }} />
       </div>
       <form className="table-filters archive-filters" onSubmit={event => { event.preventDefault(); apply({ q: input.trim() }); }}>
-        <Field label="Бот"><select value={filters.botId} onChange={event => apply({ botId: event.target.value, scope: '' })}>
-          <option value="">{routeSearch ? 'Оберіть бота' : 'Усі боти'}</option>
+        <Field label={t("Бот")}><select value={filters.botId} onChange={event => apply({ botId: event.target.value, scope: '' })}>
+          <option value="">{routeSearch ? t("Оберіть бота") : t("Усі боти")}</option>
           {filters.botId && !bots.some(bot => bot.id === filters.botId) && <option value={filters.botId}>{filters.botId}</option>}
           {bots.map(bot => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
         </select></Field>
-        <Field label={config.search}><input type="search" value={input} inputMode={routeSearch ? 'numeric' : undefined}
+        <Field label={t(config.search)}><input type="search" value={input} inputMode={routeSearch ? 'numeric' : undefined}
           maxLength={100} onChange={event => setInput(event.target.value)} /></Field>
-        <Button type="submit" icon={Search}>Знайти</Button>
-        {filters.scope && <Button onClick={() => apply({ scope: '' })}>Прибрати фільтр блоку або періоду</Button>}
+        <Button type="submit" icon={Search}>{t("Знайти")}</Button>
+        {filters.scope && <Button onClick={() => apply({ scope: '' })}>{t("Прибрати фільтр блоку або періоду")}</Button>}
       </form>
       <ArchiveResults bots={bots} filters={filters} state={state} retry={() => setRetry(count => count + 1)}
         onPage={page => apply({ page })} openAttempt={setAttempt} />

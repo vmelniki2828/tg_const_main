@@ -1,3 +1,4 @@
+import { locale, t } from './i18n.js';
 import React from 'react';
 import { Activity, Bot, CalendarDays, CircleCheck, Download, Ellipsis, Gift, Plus, Trophy, UsersRound } from 'lucide-react';
 import { date, exportWorkbook, number, telegramHandle } from './data';
@@ -11,20 +12,20 @@ const Chart = React.lazy(() => import('./ActivityChart'));
 
 export function ActivityChart(props) {
   return <React.Suspense fallback={<section className="panel chart-panel" aria-busy="true">
-    <PanelHeader title={props.title || 'Активність аудиторії'} detail={props.caption} />
+    <PanelHeader title={props.title || t("Активність аудиторії")} detail={props.caption} />
     <div className="chart-figure" />
   </section>}><Chart {...props} /></React.Suspense>;
 }
 
 export function BotTable({ list, open, onActions }) {
-  return <DataTable label="Список ботів" headings={['Бот', 'Статус', 'Аудиторія', 'Оновлено', '']} empty={!list.length}>
+  return <DataTable label={t("Список ботів")} headings={[t("Бот"), t("Статус"), t("Аудиторія"), t("Оновлено"), '']} empty={!list.length}>
     {list.map(bot => <tr key={bot.id}>
       <th scope="row"><button className="table-bot" type="button" onClick={() => open(bot.id)}><BotMark bot={bot} />
         <span><strong>{bot.name}</strong><small>{telegramHandle(bot.handle) || bot.id}</small></span></button></th>
       <td><Status value={bot.status} /></td>
       <td className="numeric">{number(bot.users)}</td>
       <td className="muted">{date(bot.updated)}</td>
-      <td><IconButton icon={Ellipsis} label={'Дії для ' + bot.name} onClick={() => onActions(bot)} /></td>
+      <td><IconButton icon={Ellipsis} label={t("Дії для ") + bot.name} onClick={() => onActions(bot)} /></td>
     </tr>)}
   </DataTable>;
 }
@@ -34,36 +35,37 @@ export default function Dashboard({ data, period, setPeriod, newBot, openBot, on
   const copied = Boolean(data.archive);
   const result = useSnapshotSummary(copied, start, end);
   const historical = result?.summary;
+  const displayLocale = locale();
   const report = React.useMemo(() => copied ? localSnapshotActivity(data, start, end) :
-    reportActivity(data, { start, end }), [copied, data, start, end]);
+    reportActivity(data, { start, end }), [copied, data, start, end, displayLocale]);
   const days = extendDaily({ daily: historical ? mergeSnapshotDaily(historical, report) : report.daily }, start, end);
-  const statusText = result?.error ? 'Статистика копії зараз недоступна' : 'Завантажуємо статистику копії…';
+  const statusText = result?.error ? t("Статистика копії зараз недоступна") : t("Завантажуємо статистику копії…");
   const active = data.bots.filter(bot => bot.status === 'active').length;
   const metrics = [
-    { title: 'Активні боти', value: active, icon: Bot, tone: 'violet', note: 'із ' + data.bots.length + ' у просторі' },
-    { title: 'Активна аудиторія', value: report.active + (historical?.active || 0), icon: UsersRound, tone: 'blue', note: 'за період', historical: true },
-    { title: 'Спроби квізів', value: report.attempts.length + (historical?.attempts || 0), icon: Trophy, tone: 'amber', note: 'за період', historical: true },
-    { title: 'Видано ваучерів', value: report.vouchers.length + (historical?.vouchers || 0), icon: Gift, tone: 'teal', note: 'за період', historical: true },
+    { title: t("Активні боти"), value: active, icon: Bot, tone: 'violet', note: t("із ") + data.bots.length + t(" у просторі") },
+    { title: t("Активна аудиторія"), value: report.active + (historical?.active || 0), icon: UsersRound, tone: 'blue', note: t("за період"), historical: true },
+    { title: t("Спроби квізів"), value: report.attempts.length + (historical?.attempts || 0), icon: Trophy, tone: 'amber', note: t("за період"), historical: true },
+    { title: t("Видано ваучерів"), value: report.vouchers.length + (historical?.vouchers || 0), icon: Gift, tone: 'teal', note: t("за період"), historical: true },
   ];
   const exportOverview = async () => {
     try {
       const sheets = copied ? [
-        { name: 'Огляд', labels: ['Показник', 'Значення'], rows: metrics.map(({ title, value }) => [title, value]) },
-        { name: 'За днями', labels: ['День', 'Активні', 'Старти', 'Натискання', 'Спроби', 'Ваучери'],
+        { name: t("Огляд"), labels: [t("Показник"), t("Значення")], rows: metrics.map(({ title, value }) => [title, value]) },
+        { name: t("За днями"), labels: [t("День"), t("Активні"), t("Старти"), t("Натискання"), t("Спроби"), t("Ваучери")],
           rows: days.map(row => [row.when, row.active, row.starts, row.clicks, row.quizzes, row.vouchers]) },
       ] : reportSheets(report);
       await exportWorkbook('brandbot-overview', sheets);
-      notify('Огляд завантажено');
+      notify("Огляд завантажено");
     }
-    catch { notify('Не вдалося завантажити огляд'); }
+    catch { notify("Не вдалося завантажити огляд"); }
   };
   return <>
-    <PageHeader title="Огляд" description="Стан ботів, активність аудиторії та результати кампаній.">
+    <PageHeader title={t("Огляд")} description={t("Стан ботів, активність аудиторії та результати кампаній.")}>
       <label className="period-control"><CalendarDays size={17} aria-hidden="true" />
-        <select aria-label="Період огляду" value={period} onChange={e => setPeriod(e.target.value)}>
-          {timePeriods.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+        <select aria-label={t("Період огляду")} value={period} onChange={e => setPeriod(e.target.value)}>
+          {timePeriods.map(([value, name]) => <option key={value} value={value}>{t(name)}</option>)}
         </select></label>
-      <Button icon={Plus} variant="primary" onClick={newBot}>Створити бота</Button>
+      <Button icon={Plus} variant="primary" onClick={newBot}>{t("Створити бота")}</Button>
     </PageHeader>
     <div className="metrics">
       {metrics.map(({ title, value, icon: Icon, tone, note, historical: needsHistory }) => <section className="metric panel" key={title}>
@@ -76,19 +78,19 @@ export default function Dashboard({ data, period, setPeriod, newBot, openBot, on
     <div className="dashboard-plots">
       {(!copied || historical) && <ActivityChart daily={days} />}
       <section className="panel health-panel">
-        <PanelHeader title="Стан ботів" detail="Розподіл за статусом"><span className="metric-icon tone-green"><Activity size={18} /></span></PanelHeader>
+        <PanelHeader title={t("Стан ботів")} detail={t("Розподіл за статусом")}><span className="metric-icon tone-green"><Activity size={18} /></span></PanelHeader>
         <div className="health-overview">
           <div className="health-track" aria-hidden="true">{[['active', active], ['paused', data.bots.filter(b => b.status === 'paused').length], ['draft', data.bots.filter(b => b.status === 'draft').length]].map(([tone, value]) => value > 0 && <span key={tone} className={tone} style={{ flex: value }} />)}</div>
           <dl className="health-list">
-            {[['active', 'Активні', active], ['paused', 'Призупинені', data.bots.filter(b => b.status === 'paused').length], ['draft', 'Чернетки', data.bots.filter(b => b.status === 'draft').length]].map(([tone, label, value]) => <div key={tone}><dt><i className={tone} />{label}</dt><dd>{value}</dd></div>)}
+            {[['active', t("Активні"), active], ['paused', t("Призупинені"), data.bots.filter(b => b.status === 'paused').length], ['draft', t("Чернетки"), data.bots.filter(b => b.status === 'draft').length]].map(([tone, label, value]) => <div key={tone}><dt><i className={tone} />{label}</dt><dd>{value}</dd></div>)}
           </dl>
         </div>
-        <div className="health-footer"><CircleCheck size={17} /><span>Локальне середовище доступне</span></div>
+        <div className="health-footer"><CircleCheck size={17} /><span>{t("Локальне середовище доступне")}</span></div>
       </section>
     </div>
     <section className="panel bots-panel">
-      <PanelHeader title="Мої боти" detail="Статус і швидкий перехід до сценаріїв">
-        <div className="row-actions"><IconButton icon={Download} label="Завантажити огляд Excel" disabled={copied && !historical} onClick={exportOverview} /><LinkAction href="#bots">Усі боти</LinkAction></div>
+      <PanelHeader title={t("Мої боти")} detail={t("Статус і швидкий перехід до сценаріїв")}>
+        <div className="row-actions"><IconButton icon={Download} label={t("Завантажити огляд Excel")} disabled={copied && !historical} onClick={exportOverview} /><LinkAction href="#bots">{t("Усі боти")}</LinkAction></div>
       </PanelHeader>
       <BotTable list={data.bots.slice(0, 5).map(bot => ({ ...bot, users: copied ? bot.users : data.people.filter(person => person.botId === bot.id).length }))} open={openBot} onActions={onActions} />
     </section>

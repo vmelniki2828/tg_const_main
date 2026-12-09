@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownRight, CirclePlay, Grip, Hand, Link2, LocateFixed, Maximize, MessageSquare, Minus, PanelRight, Plus, Shapes, Trophy, Undo2, Waypoints } from 'lucide-react';
 import { blockTypes } from './data';
@@ -28,36 +29,39 @@ function Node({ block, point, selected, positions, incoming, select, jump, move,
     {incoming?.map(({ inputY }) => <i key={inputY} className="flow-port flow-port-in"
       style={{ top: inputY - 1 }} aria-hidden="true" />)}
     <button type="button" className="node-top drag-handle" data-node-drag
-      aria-label={'Перемістити блок «' + block.title + '» стрілками'} onClick={select}
+      aria-label={t("Перемістити блок «{title}» стрілками", { title: block.title })} onClick={select}
       onKeyDown={event => {
         const offset = keyMovement[event.key];
         if (!offset) return;
         event.preventDefault();
         select();
         move(block.id, moveNode(block, ...offset));
-        announce('Переміщено блок «' + block.title + '»');
+        announce(t("Переміщено блок «{title}»", { title: block.title }));
       }}>
-      <Icon size={16} /><span>{blockTypes[block.type]}</span><Grip size={16} />
+      <Icon size={16} /><span>{t(blockTypes[block.type])}</span><Grip size={16} />
     </button>
     <button type="button" className="node-body" aria-pressed={selected} onClick={edit}>
-      <strong>{block.title || 'Блок без назви'}</strong><span>{block.text || block.questions[0]?.text || 'Порожнє повідомлення'}</span>
+      <strong>{block.title || t("Блок без назви")}</strong><span>{block.text || block.questions[0]?.text || t("Порожнє повідомлення")}</span>
     </button>
     {media.length > 0 && <button className="node-media" type="button" onClick={edit}
-      aria-label={'Вкладення · ' + block.title}>
+      aria-label={t("Вкладення · ") + block.title}>
       {media.slice(0, 3).map((asset, index) => <AttachmentPreview key={(asset.id || asset.thumbnail || asset.name) + ':' + index} asset={asset} />)}
       {media.length > 3 && <small>+{media.length - 3}</small>}
     </button>}
     {links.length > 0 && <ul className="node-links">
-      {links.map(button => <li key={button.id} data-node-output={button.id}>
-        {positions.has(button.target) ? <button type="button" onClick={() => jump(button.target)} title={button.label}
-          onPointerEnter={() => highlight({ from: block.id, button: button.id })} onPointerLeave={() => highlight(null)}
-          onFocus={() => highlight({ from: block.id, button: button.id })} onBlur={() => highlight(null)}>
-          <ArrowDownRight size={13} /><span>{button.label || 'Перейти до блоку'}</span>
-          <i className="flow-port flow-port-out" aria-hidden="true" />
-        </button> : <span className="node-link-label" title={button.label}>
-          {button.target === 'url' && <Link2 size={13} />}<span>{button.label || 'Кнопка без назви'}</span>
-        </span>}
-      </li>)}
+      {links.map(button => {
+        const label = button.onSuccess ? t(button.label) : button.label;
+        return <li key={button.id} data-node-output={button.id}>
+          {positions.has(button.target) ? <button type="button" onClick={() => jump(button.target)} title={label}
+            onPointerEnter={() => highlight({ from: block.id, button: button.id })} onPointerLeave={() => highlight(null)}
+            onFocus={() => highlight({ from: block.id, button: button.id })} onBlur={() => highlight(null)}>
+            <ArrowDownRight size={13} /><span>{label || t("Перейти до блоку")}</span>
+            <i className="flow-port flow-port-out" aria-hidden="true" />
+          </button> : <span className="node-link-label" title={label}>
+            {button.target === 'url' && <Link2 size={13} />}<span>{label || t("Кнопка без назви")}</span>
+          </span>}
+        </li>;
+      })}
     </ul>}
   </article>;
 }
@@ -222,7 +226,7 @@ export default function FlowCanvas({
     setMoving(null);
     if (save && start.moved) {
       move(start.block.id, start.moved);
-      announce('Переміщено блок «' + start.block.title + '»');
+      announce(t("Переміщено блок «{title}»", { title: start.block.title }));
     }
   }
   useLayoutEffect(() => {
@@ -267,27 +271,27 @@ export default function FlowCanvas({
     add(position);
   }
 
-  return <section className="builder" aria-label="Конструктор сценарію">
+  return <section className="builder" aria-label={t("Конструктор сценарію")}>
     <header className="builder-toolbar">
       <div className="builder-identity">{identity}</div>
       <div className="builder-actions">{actions}</div>
       <div className="builder-tools">
-        <select aria-label="Вигляд конструктора" value={mode} onChange={event => {
+        <select aria-label={t("Вигляд конструктора")} value={mode} onChange={event => {
           setActiveLink(null);
           setMode(event.target.value);
         }}>
-          {views.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          {views.map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
         </select>
         {mode !== 'list' && <>
-          <select className="builder-block-picker" aria-label="Перейти до блоку" value={selected || ''} onChange={event => jump(event.target.value)}>
-            {!selected && <option value="">Перейти до блоку</option>}
-            {blocks.map(block => <option key={block.id} value={block.id}>{block.title || 'Блок без назви'}</option>)}
+          <select className="builder-block-picker" aria-label={t("Перейти до блоку")} value={selected || ''} onChange={event => jump(event.target.value)}>
+            {!selected && <option value="">{t("Перейти до блоку")}</option>}
+            {blocks.map(block => <option key={block.id} value={block.id}>{block.title || t("Блок без назви")}</option>)}
           </select>
-          <IconButton icon={Plus} label="Додати блок" onClick={addBlock} />
-          {!layoutPreview && <IconButton icon={Waypoints} label="Вирівняти блоки" disabled={blocks.length < 2} onClick={() => changeLayout('preview')} />}
-          {canRestoreLayout && !layoutPreview && <IconButton icon={Undo2} label="Повернути попереднє розташування" onClick={() => changeLayout('restore')} />}
+          <IconButton icon={Plus} label={t("Додати блок")} onClick={addBlock} />
+          {!layoutPreview && <IconButton icon={Waypoints} label={t("Вирівняти блоки")} disabled={blocks.length < 2} onClick={() => changeLayout('preview')} />}
+          {canRestoreLayout && !layoutPreview && <IconButton icon={Undo2} label={t("Повернути попереднє розташування")} onClick={() => changeLayout('restore')} />}
         </>}
-        <IconButton icon={PanelRight} label="Редактор блоку" aria-expanded={inspectorOpen} aria-controls={inspectorId}
+        <IconButton icon={PanelRight} label={t("Редактор блоку")} aria-expanded={inspectorOpen} aria-controls={inspectorId}
           ref={inspectorToggle} onClick={inspectorOpen ? closeInspector : () => setInspectorOpen(true)} />
       </div>
     </header>
@@ -296,7 +300,7 @@ export default function FlowCanvas({
         {mode === 'list' && <FlowBlockList blocks={blocks} selected={selected} select={edit} />}
         <div className="flow-viewport" hidden={mode === 'list'}>
           <div className={['canvas-scroll', hand && 'pan-enabled', dragging && 'is-dragging'].filter(Boolean).join(' ')}
-            ref={viewport} tabIndex={0} role="region" aria-label="Полотно конструктора"
+            ref={viewport} tabIndex={0} role="region" aria-label={t("Полотно конструктора")}
             onPointerDownCapture={startGesture} onPointerMove={travel}
             onPointerUp={event => { travel(event); finish(event, true); }}
             onPointerCancel={event => finish(event, false)} onLostPointerCapture={event => finish(event, false)}
@@ -312,24 +316,24 @@ export default function FlowCanvas({
           </div>
           <div className="flow-dock" ref={controls}>
             {layoutPreview && <div className="flow-layout-preview">
-              <span role="status">Компактний перегляд</span>
-              <Button onClick={() => changeLayout('cancel')}>Початкові позиції</Button>
-              <Button variant="primary" onClick={() => changeLayout('apply')}>Застосувати</Button>
+              <span role="status">{t("Компактний перегляд")}</span>
+              <Button onClick={() => changeLayout('cancel')}>{t("Початкові позиції")}</Button>
+              <Button variant="primary" onClick={() => changeLayout('apply')}>{t("Застосувати")}</Button>
             </div>}
-            <div className="flow-camera" role="group" aria-label="Керування полотном">
-              <IconButton icon={LocateFixed} label="Показати вибраний блок" disabled={!selected} onClick={() => jump(selected)} />
-              <IconButton icon={Hand} label="Режим переміщення полотна" aria-pressed={hand}
-                title="Рух полотна · Ctrl + ліва кнопка або права кнопка" onClick={() => setHand(value => !value)} />
-              <IconButton icon={Minus} label="Зменшити масштаб" onClick={() => zoomAt(1 / 1.2)} />
-              <span aria-label="Масштаб">{Math.round(zoom * 100)}%</span>
-              <IconButton icon={Plus} label="Збільшити масштаб" onClick={() => zoomAt(1.2)} />
-              <IconButton icon={Maximize} label="Вмістити сценарій" onClick={fit} />
+            <div className="flow-camera" role="group" aria-label={t("Керування полотном")}>
+              <IconButton icon={LocateFixed} label={t("Показати вибраний блок")} disabled={!selected} onClick={() => jump(selected)} />
+              <IconButton icon={Hand} label={t("Режим переміщення полотна")} aria-pressed={hand}
+                title={t("Рух полотна · Ctrl + ліва кнопка або права кнопка")} onClick={() => setHand(value => !value)} />
+              <IconButton icon={Minus} label={t("Зменшити масштаб")} onClick={() => zoomAt(1 / 1.2)} />
+              <span aria-label={t("Масштаб")}>{Math.round(zoom * 100)}%</span>
+              <IconButton icon={Plus} label={t("Збільшити масштаб")} onClick={() => zoomAt(1.2)} />
+              <IconButton icon={Maximize} label={t("Вмістити сценарій")} onClick={fit} />
             </div>
           </div>
         </div>
       </div>
       <aside className="inspector" id={inspectorId} ref={inspector} hidden={!inspectorOpen} tabIndex={-1}
-        aria-label="Редактор блоку" onKeyDown={event => { if (event.key === 'Escape') closeInspector(); }}>
+        aria-label={t("Редактор блоку")} onKeyDown={event => { if (event.key === 'Escape') closeInspector(); }}>
         {inspectorOpen && renderInspector(closeInspector)}
       </aside>
     </div>

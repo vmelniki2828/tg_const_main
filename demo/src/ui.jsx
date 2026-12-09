@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import React, { useEffect, useId, useRef } from 'react';
 import { Activity, Bot, ChevronRight, CircleDot, Compass, Layers, Orbit, Sparkles, Triangle, X } from 'lucide-react';
 import { statusLabel } from './data';
@@ -7,7 +8,7 @@ const botIcons = { pulse: Activity, orbit: Orbit, studio: Triangle, forma: Layer
 export function Brand({ compact = false }) {
   return <div className="brand">
     <span className="brand-mark"><Bot size={23} strokeWidth={2.25} /></span>
-    {!compact && <span>Brandbot<span className="brand-sub">Робочий простір</span></span>}
+    {!compact && <span>Brandbot<span className="brand-sub">{t("Робочий простір")}</span></span>}
   </div>;
 }
 
@@ -27,7 +28,7 @@ export const IconButton = React.forwardRef(function IconButton({ icon: Icon, lab
 });
 
 export function Status({ value, label }) {
-  return <span className={'status ' + value}><span aria-hidden="true" />{label || statusLabel[value] || value}</span>;
+  return <span className={'status ' + value}><span aria-hidden="true" />{label || t(statusLabel[value]) || value}</span>;
 }
 
 export function PageHeader({ title, description, children }) {
@@ -45,13 +46,13 @@ export function PanelHeader({ title, detail, children }) {
 
 export function SectionTabs({ values, value, onChange, label }) {
   return <div className="section-tabs" role="group" aria-label={label}>
-    {values.map(([id, name]) => <button type="button" key={id} aria-pressed={id === value} onClick={() => onChange(id)}>{name}</button>)}
+    {values.map(([id, name]) => <button type="button" key={id} aria-pressed={id === value} onClick={() => onChange(id)}>{t(name)}</button>)}
   </div>;
 }
 
 export function BotSelect({ bots, value, onChange }) {
-  return <select className="select-control" aria-label="Обрати бота" value={value || ''} onChange={event => onChange(event.target.value)}>
-    {!bots.length && <option value="">Ботів немає</option>}
+  return <select className="select-control" aria-label={t("Обрати бота")} value={value || ''} onChange={event => onChange(event.target.value)}>
+    {!bots.length && <option value="">{t("Ботів немає")}</option>}
     {bots.map(bot => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
   </select>;
 }
@@ -65,14 +66,14 @@ export function Field({ label, children, help }) {
   </div>;
 }
 
-export function Empty({ title = 'Нічого не знайдено', description, children }) {
+export function Empty({ title = t("Нічого не знайдено"), description, children }) {
   return <div className="empty"><CircleDot size={30} aria-hidden="true" /><strong>{title}</strong>{description && <p>{description}</p>}{children}</div>;
 }
 
 export function DataTable({ label, headings, children, empty }) {
   if (empty) return <Empty />;
   return <div className="table-scroll" tabIndex={0} role="region" aria-label={label}>
-    <table><thead><tr>{headings.map((heading, i) => <th scope="col" key={i}>{heading || <span className="sr-only">Дії</span>}</th>)}</tr></thead>
+    <table><thead><tr>{headings.map((heading, i) => <th scope="col" key={i}>{t(heading) || <span className="sr-only">{t("Дії")}</span>}</th>)}</tr></thead>
       <tbody>{children}</tbody></table>
   </div>;
 }
@@ -87,15 +88,15 @@ export function Modal({ title, detail, close, children, wide = false }) {
   return <dialog ref={dialog} className={'dialog' + (wide ? ' dialog-wide' : '')} aria-labelledby={heading} onClose={close}>
     <div className="dialog-heading">
       <div><h1 id={heading}>{title}</h1>{detail && <p>{detail}</p>}</div>
-      <IconButton icon={X} label="Закрити" onClick={() => dialog.current.close()} />
+      <IconButton icon={X} label={t("Закрити")} onClick={() => dialog.current.close()} />
     </div>
     {children}
   </dialog>;
 }
 
-export function Confirm({ title, text, close, onConfirm, confirmLabel = 'Видалити' }) {
+export function Confirm({ title, text, close, onConfirm, confirmLabel = t("Видалити") }) {
   return <Modal title={title} detail={text} close={close}><div className="dialog-actions">
-    <Button autoFocus onClick={close}>Скасувати</Button>
+    <Button autoFocus onClick={close}>{t("Скасувати")}</Button>
     <Button variant="danger" onClick={() => { onConfirm(); close(); }}>{confirmLabel}</Button>
   </div></Modal>;
 }

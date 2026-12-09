@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import React, { useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp, Download, File, Film, Image, Music2, Paperclip, X } from 'lucide-react';
 import { assetKind, mediaAccept, openAsset, saveAssets } from './local-store';
@@ -26,8 +27,8 @@ export function Attachment({ asset, compact = false }) {
   const url = useUrl(asset);
   const kind = asset.kind || assetKind(asset.type || '', asset.name) || 'image';
   if (asset.unavailable) return compact && asset.thumbnail ? <AttachmentPreview asset={asset} /> :
-    compact ? <File size={18} aria-hidden="true" /> : <small>Файл з архіву: {displayName(asset)}</small>;
-  if (url === null) return <small>Файл недоступний: {asset.name}</small>;
+    compact ? <File size={18} aria-hidden="true" /> : <small>{t("Файл з архіву:")} {displayName(asset)}</small>;
+  if (url === null) return <small>{t("Файл недоступний:")} {asset.name}</small>;
   if (!url) return <small>{asset.name}</small>;
   if (kind === 'image') return <img className={compact ? 'attachment-thumb' : 'attachment-media'} src={url} alt={compact ? '' : asset.name} />;
   if (!compact && kind === 'video') return <video className="attachment-media" src={url} controls preload="metadata" aria-label={asset.name} />;
@@ -51,7 +52,7 @@ export function AttachmentPreview({ asset }) {
       kind === 'video' && source && source !== failed ?
         <video src={source} aria-label={name} loading="lazy" preload="metadata" muted playsInline
           width={62} height={42} onError={() => setFailed(source)} /> :
-        <span aria-label={name}><Icon size={16} aria-hidden="true" />{previewLabels[kind] || previewLabels.file}</span>}
+        <span aria-label={name}><Icon size={16} aria-hidden="true" />{t(previewLabels[kind] || previewLabels.file)}</span>}
   </span>;
 }
 
@@ -65,17 +66,17 @@ export function MediaField({ value = [], onChange, notify, imageOnly = false, si
     {value.map((asset, index) => {
       const name = displayName(asset);
       return <div className="attachment-row" key={asset.id || asset.name + index}>
-        <Attachment asset={asset} compact /><span title={name}>{name}{asset.unavailable && ' · архів'}</span>
+        <Attachment asset={asset} compact /><span title={name}>{name}{asset.unavailable && t(" · архів")}</span>
         {!single && <>
-          <IconButton icon={ChevronUp} disabled={index === 0} label={'Вище · ' + name} onClick={() => update(index, -1)} />
-          <IconButton icon={ChevronDown} disabled={index === value.length - 1} label={'Нижче · ' + name} onClick={() => update(index, 1)} />
+          <IconButton icon={ChevronUp} disabled={index === 0} label={t("Вище · ") + name} onClick={() => update(index, -1)} />
+          <IconButton icon={ChevronDown} disabled={index === value.length - 1} label={t("Нижче · ") + name} onClick={() => update(index, 1)} />
         </>}
-        <IconButton icon={X} label={'Прибрати · ' + name} onClick={() => onChange(value.filter((_, n) => n !== index))} />
+        <IconButton icon={X} label={t("Прибрати · ") + name} onClick={() => onChange(value.filter((_, n) => n !== index))} />
       </div>;
     })}
     <label className="upload-button">
       {imageOnly ? <Image size={17} /> : <Paperclip size={17} />}
-      {label || (single && value.length ? 'Замінити зображення' : imageOnly ? 'Додати зображення' : 'Додати вкладення')}
+      {label || (single && value.length ? t("Замінити зображення") : imageOnly ? t("Додати зображення") : t("Додати вкладення"))}
       <input type="file" multiple={!single} accept={imageOnly ? 'image/jpeg,image/png,image/webp,image/gif' : mediaAccept}
         onChange={async event => {
           const field = event.currentTarget;

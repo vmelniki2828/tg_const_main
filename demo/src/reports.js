@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { day } from './data.js';
 
 const DAY = 86400000;
@@ -51,7 +52,7 @@ export function reportActivity(state, { botId, start, end, loyaltyOnly } = {}) {
     if (event.type === 'click') daily.clicks++;
     if (event.blockId && ['enter', 'start'].includes(event.type)) {
       const key = blockKey(event.botId, event.blockId);
-      const name = blockNames.get(key) || event.blockTitle || 'Архівний блок';
+      const name = blockNames.get(key) || event.blockTitle || t('Архівний блок');
       if (!blocks.has(key)) blocks.set(key, { id: event.blockId, botId: event.botId, title: name, count: 0, people: new Set() });
       const block = blocks.get(key);
       block.count++;
@@ -59,7 +60,7 @@ export function reportActivity(state, { botId, start, end, loyaltyOnly } = {}) {
     }
     if (event.buttonId) {
       const key = buttonKey(event.botId, event.blockId, event.buttonId);
-      const title = event.buttonTitle || buttonNames.get(key) || 'Архівна кнопка';
+      const title = event.buttonTitle || buttonNames.get(key) || t('Архівна кнопка');
       if (!buttons.has(key)) buttons.set(key, { id: event.buttonId, botId: event.botId, blockId: event.blockId, title, count: 0, people: new Set() });
       const button = buttons.get(key);
       button.count++;
@@ -144,21 +145,22 @@ export function mergeSnapshotDaily(snapshot, local) {
 }
 
 export function reportSheets(report) {
-  return [
+  const sheets = [
     { name: 'Огляд', labels: ['Показник','Значення'], rows: [
-      ['Нові користувачі', report.participants.length], ['Активні користувачі', report.active],
-      ['Спроби квізів', report.attempts.length], ['Видані ваучери', report.vouchers.length],
+      [t('Нові користувачі'), report.participants.length], [t('Активні користувачі'), report.active],
+      [t('Спроби квізів'), report.attempts.length], [t('Видані ваучери'), report.vouchers.length],
     ] },
     { name: 'Джерела', labels: ['Джерело','Нові','Активні','Сесії','Активний час (с)','Квізи','Ваучери'],
-      rows: report.sources.map(row => [row.source,row.count,row.active,row.sessions,row.seconds,row.quizzes,row.codes]) },
+      rows: report.sources.map(row => [t(row.source),row.count,row.active,row.sessions,row.seconds,row.quizzes,row.codes]) },
     { name: 'За днями', labels: ['День','Нові','Активні','Команди старт','Кліки','Квізи','Ваучери'],
       rows: report.daily.map(row => [row.when,row.joined,row.active,row.starts,row.clicks,row.quizzes,row.vouchers]) },
     { name: 'Користувачі', labels: ['Бот','Telegram ID','Ім’я','Джерело','Сесії','Активний час (с)','Квізи','Ваучери'],
       rows: [...report.list].sort((a,b) => b.periodStats.sessions - a.periodStats.sessions)
-        .map(p => [p.botId,p.id,p.name,p.source,p.periodStats.sessions,p.periodStats.seconds,p.periodStats.quizzes,p.periodStats.vouchers]) },
+        .map(p => [p.botId,p.id,p.name,t(p.source),p.periodStats.sessions,p.periodStats.seconds,p.periodStats.quizzes,p.periodStats.vouchers]) },
     { name: 'Популярні блоки', labels: ['Блок','Переходи','Учасники'], rows: report.blocks.map(b => [b.title,b.count,b.people]) },
     { name: 'Популярні кнопки', labels: ['Кнопка','Натискання','Учасники'], rows: report.buttons.map(b => [b.title,b.count,b.people]) },
     { name: 'Маршрути', labels: ['Бот','Telegram ID','Джерело','Сесія','Подія','Блок','Кнопка','Дата'],
-      rows: report.events.map(e => [e.botId,e.personId,e.source || '',e.sessionId,e.type,e.blockTitle || e.blockId,e.buttonTitle || e.buttonId,e.when]) },
+      rows: report.events.map(e => [e.botId,e.personId,t(e.source) || '',e.sessionId,e.type,e.blockTitle || e.blockId,e.buttonTitle || e.buttonId,e.when]) },
   ];
+  return sheets.map(sheet => ({ ...sheet, name: t(sheet.name), labels: sheet.labels.map(label => t(label)) }));
 }

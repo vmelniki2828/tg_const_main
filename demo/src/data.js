@@ -1,11 +1,16 @@
+import { languages, locale } from './i18n.js';
+
 export const periods = ['1 хвилина', '24 години', '7 днів', '30 днів', '90 днів', '180 днів', '360 днів'];
 export const sources = ['Прямий перехід', 'Telegram-канал', 'Instagram', 'Розсилка', 'Партнери'];
 export const uid = () => crypto.randomUUID();
-export const number = value => new Intl.NumberFormat('uk-UA').format(value);
-const dateFormat = new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'short' });
+const localeFormats = Object.fromEntries(Object.values(languages).map(({ locale: id }) => [id, {
+  number: new Intl.NumberFormat(id),
+  shortDate: new Intl.DateTimeFormat(id, { day: 'numeric', month: 'short' }),
+}]));
+export const number = value => localeFormats[locale()].number.format(value);
 export function date(value) {
   const millis = Date.parse(value);
-  return Number.isFinite(millis) ? dateFormat.format(millis) : '—';
+  return Number.isFinite(millis) ? localeFormats[locale()].shortDate.format(millis) : '—';
 }
 export const telegramHandle = value => value ? '@' + value.replace(/^@/, '') : '';
 export const day = offset => new Date(Date.now() - offset * 86400000).toISOString();

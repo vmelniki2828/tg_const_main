@@ -1,3 +1,5 @@
+import { errorText, eventTitle, getLanguage, subscribeLanguage, t } from './i18n.js';
+import LanguageSelect from './LanguageSelect';
 import React, { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Activity, ArrowRight, BarChart3, Bell, Bot, ChevronDown, ChevronRight, CircleCheck, Database, FlaskConical, Gift, LayoutDashboard, LogOut, Menu, Pause, Play, Search, Settings, Settings2, ShieldCheck, Trash2, Trophy, Waypoints, X } from 'lucide-react';
@@ -41,13 +43,13 @@ function GlobalSearch({ data, close, go, openBot }) {
   const [term, setTerm] = useState('');
   const q = term.trim().toLowerCase();
   const botResults = data.bots.filter(bot => (bot.name + ' ' + bot.handle).toLowerCase().includes(q));
-  const pageResults = pages.filter(item => item[1].toLowerCase().includes(q));
-  return <Modal title="Пошук у Brandbot" close={close}>
+  const pageResults = pages.filter(item => t(item[1]).toLocaleLowerCase().includes(q));
+  return <Modal title={t("Пошук у Brandbot")} close={close}>
     <div className="dialog-content search-dialog">
-      <label className="search-field"><Search size={19} /><input type="search" autoFocus aria-label="Шукати бота або розділ" placeholder="Ім’я бота або розділ" value={term} onChange={e => setTerm(e.target.value)} /></label>
+      <label className="search-field"><Search size={19} /><input type="search" autoFocus aria-label={t("Шукати бота або розділ")} placeholder={t("Ім’я бота або розділ")} value={term} onChange={e => setTerm(e.target.value)} /></label>
       <div className="choice-list">
         {botResults.map(bot => <button key={bot.id} type="button" onClick={() => { openBot(bot.id); close(); }}><BotMark bot={bot} /><strong>{bot.name}</strong><ArrowRight size={17} /></button>)}
-        {pageResults.map(([id, name, Icon]) => <button type="button" key={id} onClick={() => { go(id); close(); }}><Icon size={18} /><strong>{name}</strong><ArrowRight size={17} /></button>)}
+        {pageResults.map(([id, name, Icon]) => <button type="button" key={id} onClick={() => { go(id); close(); }}><Icon size={18} /><strong>{t(name)}</strong><ArrowRight size={17} /></button>)}
       </div>
       {!botResults.length && !pageResults.length && <Empty />}
     </div>
@@ -55,6 +57,11 @@ function GlobalSearch({ data, close, go, openBot }) {
 }
 
 function WorkspaceApp() {
+  const language = useSyncExternalStore(subscribeLanguage, getLanguage);
+  useEffect(() => {
+    document.documentElement.lang = language;
+    document.title = t('Brandbot — демо робочого простору');
+  }, [language]);
   const [store] = useState(() => copiedWorkspace ? createRemoteWorkspace() : createBrowserWorkspace());
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   useEffect(() => {
@@ -169,21 +176,21 @@ function App({ store, snapshot }) {
         setBotId('');
         switchProfile('owner');
         go('overview');
-        notify('Робочу копію відновлено');
+        notify("Робочу копію відновлено");
       }
       return;
     }
-    try { await clearAssets(); } catch { notify('Вкладення не вдалося очистити.'); return; }
+    try { await clearAssets(); } catch { notify("Вкладення не вдалося очистити."); return; }
     store.change(() => migrateDemo(createDemo()));
     switchProfile('owner');
     setBotId('pulse');
     go('overview');
-    notify('Демо відновлено');
+    notify("Демо відновлено");
   }
   function saveBot(values) {
     if (formBot) {
       updateBot(formBot.id, values, 'Збережено налаштування · ' + values.name);
-      notify('Налаштування збережено');
+      notify("Налаштування збережено");
     } else {
       const next = makeBot(values);
       next.versions = [];
@@ -191,7 +198,7 @@ function App({ store, snapshot }) {
         rewards: Object.fromEntries(periods.map(period => [period, { enabled: false, message: '' }])) };
       change(state => ({ ...state, bots: [next, ...state.bots], loyalty: { ...state.loyalty, [next.id]: loyalty } }), 'Створено бота · ' + next.name);
       openBot(next.id);
-      notify('Бота створено');
+      notify("Бота створено");
     }
     setFormBot(undefined);
   }
@@ -199,8 +206,8 @@ function App({ store, snapshot }) {
     const target = store.getSnapshot().state.bots.find(item => item.id === id);
     if (!target) return false;
     try { updateBot(id, publishScenario(target, Date.now(), forceActive), 'Опубліковано сценарій · ' + target.name); }
-    catch (error) { notify(error.message); return false; }
-    notify('Сценарій опубліковано');
+    catch (error) { notify(errorText(error)); return false; }
+    notify("Сценарій опубліковано");
     return true;
   }
   const tester = actor || { id: 'preview', name: 'Гість демо' };
@@ -217,53 +224,54 @@ function App({ store, snapshot }) {
     return chatRewards(state, botId, 'demo-tester-' + tester.id);
   }
   if (snapshot.phase !== 'ready') return <WorkspaceScreen snapshot={snapshot} />;
-  if (page === 'preview') return <div className="login-page"><section className="panel login-panel"><Brand compact />
-    <h1>{previewBot ? previewBot.name : 'Сценарій недоступний'}</h1>
-    <a className="button secondary" href={previewBot ? '#builder/' + previewBot.id : '#overview'}>До робочого простору</a>
+  if (page === 'preview') return <div className="login-page"><section className="panel login-panel"><div className="login-heading"><Brand compact /><LanguageSelect /></div>
+    <h1>{previewBot ? previewBot.name : t("Сценарій недоступний")}</h1>
+    <a className="button secondary" href={previewBot ? '#builder/' + previewBot.id : '#overview'}>{t("До робочого простору")}</a>
     <WorkspaceStatus snapshot={snapshot} store={store} />
     {previewBot && <TestChat key={previewBot.id + '/' + location.start} bot={{ ...previewBot, blocks: previewBot.published }}
-      start={location.start} label="Опублікована версія" close={() => go('builder/' + previewBot.id)}
+      start={location.start} label={t("Опублікована версія")} close={() => go('builder/' + previewBot.id)}
       record={(...args) => record(previewBot.id, ...args)} log={(...args) => log(previewBot.id, ...args)} rewards={rewards} />}
   </section></div>;
   if (!actor || actor.reset) return <Login team={data.team} requiredProfile={actor?.id} enter={switchProfile} change={change}>
     <WorkspaceStatus snapshot={snapshot} store={store} />
   </Login>;
 
-  const sectionPhone = activeSection[1];
+  const sectionName = t(activeSection[1]);
   return <div className={editorMode ? "shell shell-editor" : "shell"}>
-    <a className="skip" href="#main-area" onClick={e => { e.preventDefault(); content.current?.focus(); }}>Перейти до вмісту</a>
+    <a className="skip" href="#main-area" onClick={e => { e.preventDefault(); content.current?.focus(); }}>{t("Перейти до вмісту")}</a>
     <aside className={'sidebar' + (menu ? ' mobile-open' : '')} id="primary-sidebar">
       <div className="sidebar-brand">
-        <a className="brand-link" href="#overview" aria-label="Brandbot · Огляд" onClick={() => setMenu(false)}><Brand /></a>
-        {editorMode && menu && <IconButton icon={X} label="Закрити меню" onClick={closeNavigation} ref={navClose} />}
+        <a className="brand-link" href="#overview" aria-label={t("Brandbot · Огляд")} onClick={() => setMenu(false)}><Brand /></a>
+        {editorMode && menu && <IconButton icon={X} label={t("Закрити меню")} onClick={closeNavigation} ref={navClose} />}
       </div>
-      <div className="workspace-selector"><span className="workspace-icon"><FlaskConical size={17} /></span><span><strong>{copiedWorkspace ? 'Робоча копія' : 'Demo Workspace'}</strong><small>{copiedWorkspace ? 'Приватне середовище' : 'Локальне середовище'}</small></span></div>
-      <nav className="sidebar-nav" aria-label="Робочий простір">
-        <p>ПЛАТФОРМА</p>
-        {platformPages.map(([id, name, Icon]) => <a href={'#' + id} key={id} aria-label={name} title={editorMode && !menu ? name : undefined} aria-current={page === id ? 'page' : undefined} onClick={() => setMenu(false)}>
-          <Icon size={18} strokeWidth={1.85} /><span>{name}</span>{id === 'bots' && <small>{data.bots.length}</small>}
+      <div className="workspace-selector"><span className="workspace-icon"><FlaskConical size={17} /></span><span><strong>{copiedWorkspace ? t("Робоча копія") : t("Демо-простір")}</strong><small>{copiedWorkspace ? t("Приватне середовище") : t("Локальне середовище")}</small></span></div>
+      <nav className="sidebar-nav" aria-label={t("Робочий простір")}>
+        <p>{t("ПЛАТФОРМА")}</p>
+        {platformPages.map(([id, name, Icon]) => <a href={'#' + id} key={id} aria-label={t(name)} title={editorMode && !menu ? t(name) : undefined} aria-current={page === id ? 'page' : undefined} onClick={() => setMenu(false)}>
+          <Icon size={18} strokeWidth={1.85} /><span>{t(name)}</span>{id === 'bots' && <small>{data.bots.length}</small>}
         </a>)}
-        <p>КЕРУВАННЯ</p>
-        {managementPages.map(([id, name, Icon]) => <a href={'#' + id} key={id} aria-label={name} title={editorMode && !menu ? name : undefined} aria-current={page === id ? 'page' : undefined} onClick={() => setMenu(false)}><Icon size={18} strokeWidth={1.85} /><span>{name}</span></a>)}
+        <p>{t("КЕРУВАННЯ")}</p>
+        {managementPages.map(([id, name, Icon]) => <a href={'#' + id} key={id} aria-label={t(name)} title={editorMode && !menu ? t(name) : undefined} aria-current={page === id ? 'page' : undefined} onClick={() => setMenu(false)}><Icon size={18} strokeWidth={1.85} /><span>{t(name)}</span></a>)}
       </nav>
       {editorMode && menu && <div className="editor-sidebar-actions">
-        <IconButton icon={Search} label="Пошук у Brandbot" onClick={() => { closeNavigation(); setOverlay('search'); }} />
-        <span className="bell-wrap"><IconButton icon={Bell} label="Сповіщення" onClick={() => { closeNavigation(); openActivity(); }} />{unread && <i />}</span>
+        <IconButton icon={Search} label={t("Пошук у Brandbot")} onClick={() => { closeNavigation(); setOverlay('search'); }} />
+        <span className="bell-wrap"><IconButton icon={Bell} label={t("Сповіщення")} onClick={() => { closeNavigation(); openActivity(); }} />{unread && <i />}</span>
       </div>}
       <div className="sidebar-footer">
+        {(!editorMode || menu) && <LanguageSelect />}
         <button type="button" className="profile" aria-label={actor.name} title={editorMode && !menu ? actor.name : undefined} onClick={() => { setOverlay('profile'); setMenu(false); }}><span className="avatar">{initials(actor.name)}</span>
-          <span><strong>{actor.name}</strong><small>{actor.role === 'owner' ? 'Суперадмін' : 'Адміністратор'}</small></span><ChevronDown size={16} /></button>
+          <span><strong>{actor.name}</strong><small>{actor.role === 'owner' ? t("Суперадмін") : t("Адміністратор")}</small></span><ChevronDown size={16} /></button>
       </div>
     </aside>
-    {menu && <button className="mobile-backdrop" type="button" tabIndex={editorMode ? -1 : undefined} aria-label="Закрити навігацію" onClick={closeNavigation} />}
+    {menu && <button className="mobile-backdrop" type="button" tabIndex={editorMode ? -1 : undefined} aria-label={t("Закрити навігацію")} onClick={closeNavigation} />}
     <div className="shell-body" inert={editorMode && menu ? "" : undefined}>
       {!editorMode && <header className="topbar">
-        <IconButton icon={Menu} label="Відкрити навігацію" aria-controls="primary-sidebar" aria-expanded={menu} className="mobile-menu" onClick={() => setMenu(!menu)} />
-        <div className="breadcrumbs"><a href="#overview">Робочий простір</a><ChevronRight size={14} /><span>{sectionPhone}</span></div>
+        <IconButton icon={Menu} label={t("Відкрити навігацію")} aria-controls="primary-sidebar" aria-expanded={menu} className="mobile-menu" onClick={() => setMenu(!menu)} />
+        <div className="breadcrumbs"><a href="#overview">{t("Робочий простір")}</a><ChevronRight size={14} /><span>{sectionName}</span></div>
         <div className="top-actions">
-          <button type="button" className="global-search" onClick={() => setOverlay('search')} aria-label="Пошук у Brandbot"><Search size={17} /><span>Пошук...</span><kbd>Ctrl K</kbd></button>
-          <span className="demo-badge"><span /> {copiedWorkspace ? 'Копія БД' : 'Демо'}</span>
-          <span className="bell-wrap"><IconButton icon={Bell} label="Сповіщення" onClick={openActivity} />{unread && <i />}</span>
+          <button type="button" className="global-search" onClick={() => setOverlay('search')} aria-label={t("Пошук у Brandbot")}><Search size={17} /><span>{t("Пошук...")}</span><kbd>Ctrl K</kbd></button>
+          <span className="demo-badge"><span /> {copiedWorkspace ? t("Копія БД") : t("Демо")}</span>
+          <span className="bell-wrap"><IconButton icon={Bell} label={t("Сповіщення")} onClick={openActivity} />{unread && <i />}</span>
         </div>
       </header>}
       <WorkspaceStatus snapshot={snapshot} store={store} />
@@ -272,13 +280,13 @@ function App({ store, snapshot }) {
         {page === 'overview' && <Dashboard data={data} period={period} setPeriod={setPeriod} newBot={() => setFormBot(null)} openBot={openBot} onActions={setActionBot} notify={notify} />}
         {page === 'bots' && <Bots data={data} newBot={() => setFormBot(null)} openBot={openBot} onActions={setActionBot} />}
         {page === 'builder' && <Builder key={bot?.id} bot={bot} bots={data.bots} setBot={selectBot} update={updateBot} publish={savePublication} notify={notify} record={record} log={log} rewards={rewards}
-          navigation={<IconButton icon={Menu} label="Відкрити навігацію" aria-controls="primary-sidebar" aria-expanded={menu}
+          navigation={<IconButton icon={Menu} label={t("Відкрити навігацію")} aria-controls="primary-sidebar" aria-expanded={menu}
             ref={navToggle} onClick={() => setMenu(true)} />} />}
         {page === 'quizzes' && <Quizzes key={bot?.id} data={data} bot={bot} bots={data.bots} setBot={selectBot} change={change} notify={notify} />}
         {page === 'loyalty' && <Loyalty key={bot?.id} data={data} bot={bot} bots={data.bots} setBot={selectBot} change={change} notify={notify} />}
         {page === 'giveaways' && <Giveaways data={data} bots={data.bots} selectedBot={bot?.id} change={change} notify={notify} />}
         {page === 'analytics' && <Analytics data={data} bot={bot} bots={data.bots} setBot={selectBot} notify={notify} />}
-        {page === 'archive' && <Suspense fallback={<p role="status">Завантажуємо архів…</p>}>
+        {page === 'archive' && <Suspense fallback={<p role="status">{t("Завантажуємо архів…")}</p>}>
           <Archive key={location.query} bots={data.bots} query={location.query} />
         </Suspense>}
         {page === 'team' && <Team data={data} actor={actor} change={change} notify={notify} />}
@@ -288,18 +296,18 @@ function App({ store, snapshot }) {
     {formBot !== undefined && <BotForm bot={formBot} existing={data.bots} close={() => setFormBot(undefined)} save={saveBot} />}
     {actionBot && <Modal title={actionBot.name} detail={telegramHandle(actionBot.handle)} close={() => setActionBot(null)}>
       <div className="choice-list dialog-content">
-        <button type="button" onClick={() => { openBot(actionBot.id); setActionBot(null); }}><Waypoints size={18} /><strong>Відкрити конструктор</strong><ChevronRight size={17} /></button>
-        <button type="button" onClick={() => { setFormBot(actionBot); setActionBot(null); }}><Settings2 size={18} /><strong>Налаштування бота</strong><ChevronRight size={17} /></button>
+        <button type="button" onClick={() => { openBot(actionBot.id); setActionBot(null); }}><Waypoints size={18} /><strong>{t("Відкрити конструктор")}</strong><ChevronRight size={17} /></button>
+        <button type="button" onClick={() => { setFormBot(actionBot); setActionBot(null); }}><Settings2 size={18} /><strong>{t("Налаштування бота")}</strong><ChevronRight size={17} /></button>
         <button type="button" onClick={() => {
-          if (actionBot.status === 'active') { updateBot(actionBot.id, { status: 'paused' }, 'Призупинено · ' + actionBot.name); notify('Бота призупинено'); }
-          else if (actionBot.published.length) { updateBot(actionBot.id, { status: 'active', pausedByWorkspace: false }, 'Запущено · ' + actionBot.name); notify('Бота запущено'); }
+          if (actionBot.status === 'active') { updateBot(actionBot.id, { status: 'paused' }, 'Призупинено · ' + actionBot.name); notify("Бота призупинено"); }
+          else if (actionBot.published.length) { updateBot(actionBot.id, { status: 'active', pausedByWorkspace: false }, 'Запущено · ' + actionBot.name); notify("Бота запущено"); }
           else savePublication(actionBot.id, true);
           setActionBot(null);
-        }}>{actionBot.status === 'active' ? <Pause size={18} /> : <Play size={18} />}<strong>{actionBot.status === 'active' ? 'Призупинити' : 'Запустити'}</strong></button>
-        <button type="button" className="danger-text" onClick={() => { setDeleteBot(actionBot); setActionBot(null); }}><Trash2 size={18} /><strong>Видалити бота</strong></button>
+        }}>{actionBot.status === 'active' ? <Pause size={18} /> : <Play size={18} />}<strong>{actionBot.status === 'active' ? t("Призупинити") : t("Запустити")}</strong></button>
+        <button type="button" className="danger-text" onClick={() => { setDeleteBot(actionBot); setActionBot(null); }}><Trash2 size={18} /><strong>{t("Видалити бота")}</strong></button>
       </div>
     </Modal>}
-    {deleteBot && <Confirm title="Видалити бота?" text={deleteBot.name + (copiedWorkspace ? ' та пов’язані зміни буде видалено з робочої вибірки.' : ' та пов’язані записи буде видалено з демо.')} close={() => setDeleteBot(null)} onConfirm={() => {
+    {deleteBot && <Confirm title={t("Видалити бота?")} text={deleteBot.name + (copiedWorkspace ? t(" та пов’язані зміни буде видалено з робочої вибірки.") : t(" та пов’язані записи буде видалено з демо."))} close={() => setDeleteBot(null)} onConfirm={() => {
       const id = deleteBot.id;
       change(state => {
         const { [id]: removed, ...loyalty } = state.loyalty;
@@ -310,16 +318,16 @@ function App({ store, snapshot }) {
           giveaways: state.giveaways.filter(item => item.botId !== id) };
       }, 'Видалено бота · ' + deleteBot.name);
       if (botId === id) setBotId(data.bots.find(item => item.id !== id)?.id || '');
-      notify('Бота видалено');
+      notify("Бота видалено");
     }} />}
     {overlay === 'search' && <GlobalSearch data={data} go={go} openBot={openBot} close={() => setOverlay(null)} />}
-    {overlay === 'activity' && <Modal title="Сповіщення" detail="Останні дії в робочому просторі" close={() => setOverlay(null)}>
-      <div className="dialog-content event-list">{data.events.map(item => <article key={item.id}><span className="metric-icon tone-blue"><Activity size={17} /></span><div><strong>{item.title}</strong><small>{item.detail} · {date(item.when)}</small></div></article>)}</div>
+    {overlay === 'activity' && <Modal title={t("Сповіщення")} detail={t("Останні дії в робочому просторі")} close={() => setOverlay(null)}>
+      <div className="dialog-content event-list">{data.events.map(item => <article key={item.id}><span className="metric-icon tone-blue"><Activity size={17} /></span><div><strong>{eventTitle(item.title)}</strong><small>{t(item.detail)} · {date(item.when)}</small></div></article>)}</div>
     </Modal>}
     {overlay === 'profile' && <Modal title={actor.name} detail={actor.email} close={() => setOverlay(null)}>
-      <div className="dialog-actions"><Button icon={LogOut} onClick={() => switchProfile('')}>Змінити демо-профіль</Button><Button onClick={() => { go('settings'); setOverlay(null); }}>Налаштування</Button></div>
+      <div className="dialog-actions"><Button icon={LogOut} onClick={() => switchProfile('')}>{t("Змінити демо-профіль")}</Button><Button onClick={() => { go('settings'); setOverlay(null); }}>{t("Налаштування")}</Button></div>
     </Modal>}
-    <div className="toast-region" role="status">{message && <div className="toast"><CircleCheck size={19} /><span>{message}</span><IconButton icon={X} label="Приховати сповіщення" onClick={() => setMessage('')} /></div>}</div>
+    <div className="toast-region" role="status">{message && <div className="toast"><CircleCheck size={19} /><span>{t(message)}</span><IconButton icon={X} label={t("Приховати сповіщення")} onClick={() => setMessage('')} /></div>}</div>
   </div>;
 }
 

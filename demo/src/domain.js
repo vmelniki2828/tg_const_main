@@ -1,4 +1,5 @@
 import { periods, sources } from './data.js';
+import { messageError, t } from './i18n.js';
 
 const DAY = 86400000;
 const durations = [60000, DAY, 7 * DAY, 30 * DAY, 90 * DAY, 180 * DAY, 360 * DAY];
@@ -184,22 +185,22 @@ export function publishScenario(bot, now, activate = false) {
     if (!block.title.trim()) throw Error('Заповніть назву блоку.');
     if (block.type !== 'start' && block.command.trim()) {
       const command = block.command.trim().replace(/^\//, '').toLowerCase();
-      if (!/^[a-z0-9_]{1,32}$/.test(command) || commands.has(command)) throw Error('Вкажіть унікальну команду в блоці «' + block.title + '».');
+      if (!/^[a-z0-9_]{1,32}$/.test(command) || commands.has(command)) throw messageError('Вкажіть унікальну команду в блоці «{title}».', { title: block.title });
       commands.add(command);
     }
     if (block.type === 'quiz' && (!block.questions.length || block.questions.some(q =>
       !q.text.trim() || q.options.length < 2 || q.options.some(option => !option.trim()) || !q.options[q.correct]))) {
-      throw Error('Заповніть запитання та варіанти відповідей у квізі «' + block.title + '».');
+      throw messageError('Заповніть запитання та варіанти відповідей у квізі «{title}».', { title: block.title });
     }
     if (block.type === 'trivia' && !block.answer.split(',').some(answer => answer.trim())) {
-      throw Error('Додайте відповідь до вікторини «' + block.title + '».');
+      throw messageError('Додайте відповідь до вікторини «{title}».', { title: block.title });
     }
     if (block.successTarget && !ids.has(block.successTarget) && block.successTarget !== loyaltyTarget) {
-      throw Error('Оберіть перехід після успішної відповіді в блоці «' + block.title + '».');
+      throw messageError('Оберіть перехід після успішної відповіді в блоці «{title}».', { title: block.title });
     }
     for (const button of block.buttons) {
       if (!button.label.trim() || !(button.target === 'url' ? webUrl(button.url) : ids.has(button.target) || button.target === loyaltyTarget)) {
-        throw Error('Заповніть текст і дію кнопки в блоці «' + block.title + '».');
+        throw messageError('Заповніть текст і дію кнопки в блоці «{title}».', { title: block.title });
       }
     }
   }
@@ -220,14 +221,14 @@ export function startTarget(value, blocks) {
 
 export function chatRewards(state, botId, personId) {
   const config = state.loyalty[botId];
-  if (!config?.enabled) return 'Програму лояльності вимкнено.';
+  if (!config?.enabled) return t('Програму лояльності вимкнено.');
   const person = state.people.find(p => p.botId === botId && p.id === personId);
   if (config.requires && person?.subscribed === false) return [config.missing, config.channelTitle || config.channel].filter(Boolean).join('\n');
   const personal = state.codes.filter(code => code.botId === botId && code.usedBy === personId && periods.includes(code.scope));
   return periods.filter(period => config.rewards[period].enabled).map(period => {
     const code = personal.find(item => item.scope === period);
-    return period + ' · ' + (code ? config.rewards[period].message + ' ' + code.code : 'Ваучер ще не видано');
-  }).join('\n') || 'Наразі доступних винагород немає.';
+    return t(period) + ' · ' + (code ? config.rewards[period].message + ' ' + code.code : t('Ваучер ще не видано'));
+  }).join('\n') || t('Наразі доступних винагород немає.');
 }
 
 export function prizeSlots(prizes) {
@@ -238,7 +239,7 @@ export function prizeSlots(prizes) {
       first < 1 || last < first || last > 100) throw Error('Вкажіть назву та діапазон місць від 1 до 100.');
     return Array.from({ length: last - first + 1 }, (_, i) => {
       const place = first + i;
-      if (places.has(place)) throw Error('Місце ' + place + ' вказано у кількох призах.');
+      if (places.has(place)) throw messageError('Місце {place} вказано у кількох призах.', { place });
       places.add(place);
       return { place, prize: prize.name, media: prize.media };
     });

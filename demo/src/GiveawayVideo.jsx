@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, Film } from 'lucide-react';
 import { openAsset } from './local-store';
@@ -36,9 +37,9 @@ function drawSlide(context, giveaway, background, winners, count, pictures) {
   context.fillText(giveaway.name, 40, 60, width - 80);
   if (!winners.length) {
     context.font = 'bold 48px sans-serif';
-    context.fillText('Переможці розіграшу', 40, 201, width - 80);
+    context.fillText(t("Переможці розіграшу"), 40, 201, width - 80);
     context.font = '22px sans-serif';
-    context.fillText(count + ' призових місць', 40, 249, width - 80);
+    context.fillText(count + t(" призових місць"), 40, 249, width - 80);
     return;
   }
   winners.forEach((winner, index) => {
@@ -56,9 +57,9 @@ function drawSlide(context, giveaway, background, winners, count, pictures) {
 
 async function renderVideo(canvas, giveaway, signal, progress) {
   const format = typeof MediaRecorder !== 'undefined' && formats.find(type => MediaRecorder.isTypeSupported(type));
-  if (!format || !canvas.captureStream) throw Error('У цьому браузері недоступний запис відео з Canvas.');
+  if (!format || !canvas.captureStream) throw Error(t("У цьому браузері недоступний запис відео з Canvas."));
   const context = canvas.getContext('2d');
-  if (!context) throw Error('Не вдалося створити область для відео.');
+  if (!context) throw Error(t("Не вдалося створити область для відео."));
   const urls = [];
   let stream;
   try {
@@ -94,7 +95,7 @@ async function renderVideo(canvas, giveaway, signal, progress) {
       recorder.onerror = () => {
         signal.removeEventListener('abort', abort);
         cancelAnimationFrame(frame);
-        reject(Error('Не вдалося записати відео.'));
+        reject(Error(t("Не вдалося записати відео.")));
       };
       function tick(time) {
         const index = Math.max(0, Math.floor((time - start) / slideMs));
@@ -108,7 +109,7 @@ async function renderVideo(canvas, giveaway, signal, progress) {
       frame = requestAnimationFrame(tick);
     });
     signal.throwIfAborted();
-    if (!blob.size) throw Error('Браузер повернув порожній відеофайл.');
+    if (!blob.size) throw Error(t("Браузер повернув порожній відеофайл."));
     return { blob, ext: blob.type.startsWith('video/mp4') ? 'mp4' : 'webm' };
   } finally {
     stream?.getTracks().forEach(track => track.stop());
@@ -134,16 +135,16 @@ export function GiveawayVideo({ giveaway, close }) {
     });
     return () => { controller.abort(); if (url) URL.revokeObjectURL(url); };
   }, [giveaway]);
-  return <Modal title="Відео розіграшу" detail={giveaway.name} close={close} wide>
+  return <Modal title={t("Відео розіграшу")} detail={giveaway.name} close={close} wide>
     <div className="dialog-content stack tight">
-      {result ? <video className="giveaway-video" src={result.url} controls aria-label="Відео результатів" /> :
-        <canvas className="giveaway-video" ref={canvas} width="720" height="420" aria-label="Кадр відео результатів" />}
-      {!result && !error && <progress aria-label="Створення відео" value={progress[0]} max={progress[1]} />}
-      <div role="status">{result ? 'Відео готове до завантаження' : error || 'Створюємо відео у браузері'}</div>
+      {result ? <video className="giveaway-video" src={result.url} controls aria-label={t("Відео результатів")} /> :
+        <canvas className="giveaway-video" ref={canvas} width="720" height="420" aria-label={t("Кадр відео результатів")} />}
+      {!result && !error && <progress aria-label={t("Створення відео")} value={progress[0]} max={progress[1]} />}
+      <div role="status">{result ? t("Відео готове до завантаження") : error || t("Створюємо відео у браузері")}</div>
     </div>
     <div className="dialog-actions">
-      <Button onClick={close}>{result || error ? 'Закрити' : 'Скасувати'}</Button>
-      {result && <a className="button primary" href={result.url} download={'brandbot-results.' + result.ext}><Download size={17} />Завантажити відео</a>}
+      <Button onClick={close}>{result || error ? t("Закрити") : t("Скасувати")}</Button>
+      {result && <a className="button primary" href={result.url} download={'brandbot-results.' + result.ext}><Download size={17} />{t("Завантажити відео")}</a>}
     </div>
   </Modal>;
 }
