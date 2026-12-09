@@ -766,6 +766,8 @@ export default {
   "Перемістити кнопку вниз": "Move button down",
   "Розташування кнопки": "Button placement",
   "Тип кнопки": "Button action type",
+  "Посилання на сайт": "Website link",
+  "Посилання на сайт відкривається з Inline-кнопки.": "Website links open from inline buttons.",
   "Підтримуються URL з http://, https:// і tg://.": "Supports http://, https:// and tg:// URLs.",
   "Потрібне посилання HTTPS.": "Enter an HTTPS URL.",
   "Текст для копіювання": "Text to copy",

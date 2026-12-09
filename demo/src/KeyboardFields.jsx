@@ -22,10 +22,18 @@ function Toggle({ label, checked, onChange }) {
 function ButtonFields({ block, button, index, blocks, update, remove, move, open, toggle, labelInput }) {
   const action = buttonAction(button);
   const placement = buttonPlacement(button, block);
+  const supportedActions = availableActions(placement);
+  const actions = Object.keys(buttonActions).filter(value => value === 'url' || supportedActions.includes(value));
   const urlAction = ['url', 'web_app', 'login_url'].includes(action);
 
   function changeAction(value) {
-    update({ action: value, target: value === 'url' ? 'url' : '', url: urlAction && ['url', 'web_app', 'login_url'].includes(value) ? button.url : '' });
+    const patch = {
+      action: value,
+      target: value === 'url' ? 'url' : '',
+      url: urlAction && ['url', 'web_app', 'login_url'].includes(value) ? button.url : '',
+    };
+    if (value === 'url') patch.placement = 'inline';
+    update(patch);
   }
 
   function changePlacement(value) {
@@ -50,12 +58,14 @@ function ButtonFields({ block, button, index, blocks, update, remove, move, open
       </div>
       <Field label={t('Розташування кнопки')}>
         <select value={placement} onChange={event => changePlacement(event.target.value)}>
-          {Object.entries(keyboardLabels).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+          {Object.entries(keyboardLabels).map(([value, label]) =>
+            <option key={value} value={value} disabled={action === 'url' && value === 'reply'}>{t(label)}</option>)}
         </select>
       </Field>
-      <Field label={t('Тип кнопки')}>
+      <Field label={t('Тип кнопки')}
+        help={placement === 'reply' || action === 'url' ? t('Посилання на сайт відкривається з Inline-кнопки.') : undefined}>
         <select value={action} onChange={event => changeAction(event.target.value)}>
-          {availableActions(placement).map(value => <option key={value} value={value}>{t(buttonActions[value])}</option>)}
+          {actions.map(value => <option key={value} value={value}>{t(buttonActions[value])}</option>)}
         </select>
       </Field>
       {action === 'transition' && <Field label={t('Дія')}>

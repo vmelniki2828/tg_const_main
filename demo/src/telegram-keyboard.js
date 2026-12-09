@@ -9,7 +9,7 @@ export const buttonStyles = {
 
 export const buttonActions = {
   transition: 'Дія сценарію',
-  url: 'Відкрити посилання',
+  url: 'Посилання на сайт',
   web_app: 'Відкрити Mini App',
   copy_text: 'Скопіювати текст',
   login_url: 'Авторизація через Telegram',
