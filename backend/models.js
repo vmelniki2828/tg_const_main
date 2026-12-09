@@ -201,6 +201,7 @@ const LoyaltyPromoCodeSchema = new mongoose.Schema({
 LoyaltyPromoCodeSchema.index({ botId: 1, period: 1, activated: 1 });
 LoyaltyPromoCodeSchema.index({ allocationKey: 1 }, { unique: true, sparse: true });
 LoyaltyPromoCodeSchema.index({ botId: 1, activatedBy: 1, period: 1, activated: 1 });
+LoyaltyPromoCodeSchema.index({ botId: 1, activated: 1, activatedAt: 1, activatedBy: 1 });
 
 const LoyaltyCheckJobSchema = new mongoose.Schema({
   botId: { type: String, required: true },
@@ -307,6 +308,7 @@ const UserNavigationPathSchema = new mongoose.Schema({
 // Индексы для быстрого поиска
 UserNavigationPathSchema.index({ botId: 1, userId: 1, timestamp: -1 }); // Для получения маршрута пользователя
 UserNavigationPathSchema.index({ botId: 1, userId: 1, sessionId: 1 }); // Для группировки по сессиям
+UserNavigationPathSchema.index({ botId: 1, timestamp: 1, userId: 1, sessionId: 1 });
 
 // Схема для розыгрышей
 const GiveawaySchema = new mongoose.Schema({

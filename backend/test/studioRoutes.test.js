@@ -130,22 +130,33 @@ test('live voucher top-ups are additive and pool deletion preserves issued codes
 
 test('live reports scope dates, source filters, subscribers and activity paths to the requested bot', async () => {
   const stamp = new Date('2026-01-05T00:00:00.000Z');
-  const range = '?start=2026-01-05&end=2026-01-05';
+  const nextDay = new Date('2026-01-06T00:00:00.000Z');
+  const range = '?start=2026-01-05&end=2026-01-06';
   const report = '/api/studio/reports/bot/';
   const auth = await login();
   await Promise.all([
     User.create([
       { botId: 'bot', userId: 80, firstName: 'Ada', lastName: 'G.', firstSource: 'from-link', firstSourceDate: stamp, isSubscribed: true },
       { botId: 'bot', userId: 81, firstName: 'Other', firstSourceDate: stamp, isSubscribed: false },
-      { botId: 'other-bot', userId: 80, firstSourceDate: stamp },
+      { botId: 'other-bot', userId: 80, firstSourceDate: stamp, isSubscribed: true },
+      { botId: 'other-bot', userId: 81, firstSourceDate: stamp, isSubscribed: true },
     ]),
     DailyUserActivity.create([
       { botId: 'bot', date: stamp, userId: 80 }, { botId: 'bot', date: stamp, userId: 81 },
+      { botId: 'bot', date: nextDay, userId: 80 },
       { botId: 'other-bot', date: stamp, userId: 80 },
     ]),
-    UserNavigationPath.create({ botId: 'bot', userId: 80, blockId: '42', blockName: 'Quiz',
-      timestamp: stamp, action: 'enter', sessionId: 'session' }),
-    PromoCode.create({ botId: 'bot', code: 'REPORT-CODE', quizId: '42', activated: true, activatedBy: 80, activatedAt: stamp }),
+    UserNavigationPath.create([
+      { botId: 'bot', userId: 80, blockId: '42', blockName: 'Quiz', timestamp: stamp, action: 'enter', sessionId: 'session' },
+      { botId: 'bot', userId: 80, blockId: '42', blockName: 'Quiz', timestamp: stamp, action: 'enter', sessionId: 'session' },
+      { botId: 'bot', userId: 80, blockId: '42', blockName: 'Quiz', timestamp: nextDay, action: 'enter', sessionId: 'next' },
+      { botId: 'bot', userId: 81, blockId: '42', blockName: 'Quiz', timestamp: nextDay, action: 'enter', sessionId: 'other' },
+    ]),
+    PromoCode.create([
+      { botId: 'bot', code: 'REPORT-CODE', quizId: '42', activated: true, activatedBy: 80, activatedAt: stamp },
+      { botId: 'bot', code: 'REPORT-CODE-2', quizId: '42', activated: true, activatedBy: 80, activatedAt: nextDay },
+      { botId: 'bot', code: 'REPORT-OUTSIDER', quizId: '42', activated: true, activatedBy: 81, activatedAt: nextDay },
+    ]),
   ]);
   assert.equal((await request(report + 'activity?start=2026-02-30&end=2026-03-01', { auth })).status, 400);
   const [summary, daily, subscribers, sources, people, path] = await Promise.all([
@@ -159,7 +170,10 @@ test('live reports scope dates, source filters, subscribers and activity paths t
   assert.equal(summary.data.active, 3);
   assert.equal(daily.data.active, 2);
   assert.equal(subscribers.data.active, 1);
-  assert.deepEqual(sources.data.sources, [{ source: 'from-link', count: 1, active: 1, sessions: 1, quizzes: 0, codes: 1 }]);
+  assert.deepEqual(subscribers.data.daily.map(({ when, active, vouchers }) => [when, active, vouchers]), [
+    ['2026-01-05', 1, 1], ['2026-01-06', 1, 1],
+  ]);
+  assert.deepEqual(sources.data.sources, [{ source: 'from-link', count: 1, active: 1, sessions: 2, quizzes: 0, codes: 2 }]);
   assert.equal(people.data.total, 1);
   assert.equal(people.data.users[0].name, 'Ada G.');
   assert.equal(path.data.events[0].block, 'Quiz');
