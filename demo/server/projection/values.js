@@ -1,3 +1,5 @@
+import { decodeAttachmentName } from '../../src/attachment-name.js';
+
 export const list = value => Array.isArray(value) ? value : [];
 export const text = value => typeof value === 'string' ? value : '';
 export const count = value => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
@@ -34,7 +36,8 @@ export function profile(row, personId) {
 export function archiveAsset(value, defaultType = '') {
   if (!value) return null;
   const raw = text(value.originalname || value.name || value.filename || value.path || value);
-  const name = raw.split(/[?#]/, 1)[0].split(/[\\/]/).at(-1)?.trim();
+  const filename = typeof value === 'string' || raw === value.path ? raw.split(/[?#]/, 1)[0] : raw;
+  const name = decodeAttachmentName(filename.split(/[\\/]/).at(-1).trim());
   if (!name) return null;
   const type = text(value.mimetype || value.type) || defaultType;
   const kind = ['image', 'audio', 'video'].find(group => type.startsWith(group + '/')) || 'file';
