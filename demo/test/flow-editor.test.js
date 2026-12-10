@@ -4,9 +4,10 @@ import { archiveAsset } from '../server/projection/values.js';
 import { restoreFlowThumbnails } from '../server/restore-flow-thumbnails.js';
 import { decodeAttachmentName } from '../src/attachment-name.js';
 import { arrangeBlocks, suggestCompactLayout } from '../src/arrange-flow.js';
-import { canvasGesture, flowBounds, flowEdgePoints, flowNodeHeight, moveNode, nodeWidth, zoomAround } from '../src/flow-geometry.js';
+import { canvasGesture, flowBounds, flowEdgePoints, flowNodeHeight, moveNode, nodeWidth, waterfallColumnGap,
+  zoomAround } from '../src/flow-geometry.js';
 import { connectedGroups } from '../src/flow-links.js';
-import { flowConnections, flowPaths, loadFlowRouter, routeFlowLinks } from '../src/flow-routing.js';
+import { flowConnections, flowPaths, layoutFlowLinks, loadFlowRouter, routeFlowLinks } from '../src/flow-routing.js';
 
 test('canvas navigation takes priority over block dragging for Ctrl, right click and the hand tool', () => {
   const handle = { button: 0, onNode: true, onHandle: true, pointerType: 'mouse' };
@@ -71,35 +72,49 @@ test('layout groups real branches, preserves links and keeps disconnected blocks
   }
 });
 
-test('wide steps spread horizontally without mixing steps or overlapping cards', () => {
-  const items = Array.from({ length: 20 }, (_, index) => ({
-    id: 'item-' + index, type: 'message', x: 336, y: 28 + index * 160,
-    buttons: index % 2 ? [{ target: 'finish' }] : [],
+test('each menu becomes a waterfall of its own children in button order', () => {
+  const menu = (id, targets, index) => ({
+    id, x: 28 + index * 320, y: 28, buttons: targets.map(target => ({ target })),
     assets: index % 2 ? [{ name: 'photo.jpg' }] : [],
-  }));
-  const start = { id: 'start', type: 'start', x: 60, y: 60, buttons: items.map(item => ({ target: item.id })) };
-  const finish = { id: 'finish', type: 'message', x: 612, y: 28, buttons: [{ target: 'start' }] };
-  const blocks = [start, ...items, finish];
+  });
+  const blocks = [
+    { ...menu('start', ['promos', 'bonuses', 'hall', 'quiz'], 0), type: 'start' },
+    menu('bonuses', ['daily', 'weekly', 'monthly', 'personal'], 2),
+    menu('promos', ['events'], 1),
+    menu('hall', [], 3),
+    menu('quiz', [], 4),
+    menu('weekly', ['stage-one', 'stage-two'], 5),
+    menu('events', ['event-details'], 6),
+    menu('daily', [], 7),
+    menu('monthly', [], 8),
+    menu('personal', [], 9),
+    menu('event-details', [], 10),
+    menu('stage-one', [], 11),
+    menu('stage-two', [], 12),
+  ];
   const positions = suggestCompactLayout(blocks);
   assert.ok(positions);
   const compact = blocks.map(block => ({ ...block, ...positions.get(block.id) }));
-  const placedItems = compact.slice(1, -1);
-  const { left, right, top, bottom } = flowBounds(placedItems);
-  const old = flowBounds(items);
-  assert.ok(positions.get('start').x + nodeWidth < left);
-  assert.ok(right < positions.get('finish').x);
-  assert.ok(bottom - top < (old.bottom - old.top) / 2);
-  const terminal = flowBounds(placedItems.filter(item => !item.buttons.length));
-  const continuing = flowBounds(placedItems.filter(item => item.buttons.length));
-  assert.ok(terminal.right < continuing.left);
-  for (const [index, current] of compact.entries()) {
-    for (const next of compact.slice(index + 1)) {
-      assert.ok(Math.abs(next.x - current.x) >= nodeWidth
-        || next.y >= current.y + flowNodeHeight(current) || current.y >= next.y + flowNodeHeight(next));
+  const byId = new Map(compact.map(block => [block.id, block]));
+  const stride = byId.get('promos').x - byId.get('start').x;
+  assert.ok(stride > nodeWidth);
+  for (const parent of compact.filter(block => block.buttons.length)) {
+    const children = parent.buttons.map(button => byId.get(button.target));
+    for (const [index, child] of children.entries()) {
+      assert.equal(child.x, parent.x + stride);
+      if (index) {
+        const gap = child.y - children[index - 1].y - flowNodeHeight(children[index - 1]);
+        assert.ok(gap > 0 && gap < 30);
+      }
     }
   }
+  const root = byId.get('start');
+  const menuBounds = flowBounds(root.buttons.map(button => byId.get(button.target)));
+  assert.ok(Math.abs(root.y + flowNodeHeight(root) / 2 - (menuBounds.top + menuBounds.bottom) / 2) <= 1);
+  assert.ok(byId.get('daily').y > byId.get('events').y + flowNodeHeight(byId.get('events')));
+  assert.ok(byId.get('stage-one').y > byId.get('event-details').y + flowNodeHeight(byId.get('event-details')));
   assert.equal(suggestCompactLayout(compact), null);
-  assert.equal(blocks[0].x, 60);
+  assert.equal(blocks[1].x, 668);
 });
 
 test('layout uses the shortest path from start even with shortcuts, return links and cycles', () => {
@@ -144,6 +159,24 @@ test('misordered or overlapping cards get a layout preview even when the saved l
   assert.ok(misordered.get('first').x < misordered.get('second').x);
   const overlaps = suggestCompactLayout([start, { ...first, x: 304 }, { id: 'single', x: 310, y: 30 }]);
   assert.ok(overlaps.get('single').y > overlaps.get('first').y + flowNodeHeight(first));
+});
+
+test('ordered links in a clear column gap curve between their ports', async () => {
+  const start = { id: 'start', x: 28, y: 100, buttons: [{ target: 'first' }, { target: 'second' }] };
+  const x = start.x + nodeWidth + waterfallColumnGap;
+  const first = { id: 'first', x, y: 30 };
+  const second = { id: 'second', x, y: 280 };
+  const positions = new Map([start, first, second].map(block => [block.id, block]));
+  const layout = () => layoutFlowLinks(positions, flowConnections(positions).links);
+  const { routes, paths } = await layout();
+  assert.ok(paths.every(path => path.includes(' C ')));
+  assert.deepEqual(routes[0], [{ x: start.x + nodeWidth, y: 197.5 }, { x, y: 46 }]);
+
+  positions.set('first', { ...first, y: 400 });
+  assert.ok((await layout()).paths.every(path => !path.includes(' C ')));
+  positions.set('first', first);
+  positions.set('obstacle', { id: 'obstacle', x: start.x + nodeWidth + 10, y: 74 });
+  assert.ok((await layout()).paths.every(path => !path.includes(' C ')));
 });
 
 test('connections keep their ports and route separately around intervening cards', async () => {

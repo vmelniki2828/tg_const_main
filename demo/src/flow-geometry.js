@@ -2,6 +2,7 @@ import { blockAttachments } from './flow-content.js';
 import { flowLinks } from './flow-links.js';
 
 export const nodeWidth = 224;
+export const waterfallColumnGap = 104;
 export const nodeHeader = 30;
 export const nodeSummary = 53;
 export const nodePreview = 48;
@@ -66,10 +67,13 @@ export function flowOutputY(block, index) {
   return 1 + bodyHeight(block) + nodeLinkInset + nodeLink * (index + .5);
 }
 
-export function flowEdgePoints(from, to, index, inputY = 1 + nodeHeader / 2) {
-  const x1 = from.x + nodeWidth, x2 = to.x;
-  const y1 = from.y + flowOutputY(from, index), y2 = to.y + inputY;
-  const start = { x: x1, y: y1 }, end = { x: x2, y: y2 };
+export function flowEdgePorts(from, to, index, inputY = 1 + nodeHeader / 2) {
+  return [{ x: from.x + nodeWidth, y: from.y + flowOutputY(from, index) }, { x: to.x, y: to.y + inputY }];
+}
+
+export function flowEdgePoints(from, to, index, inputY) {
+  const [start, end] = flowEdgePorts(from, to, index, inputY);
+  const { x: x1, y: y1 } = start, { x: x2, y: y2 } = end;
   if (x2 - x1 >= 28) {
     const spacing = (index + 1) / (flowLinks(from).length + 1);
     const middle = x1 + (x2 - x1) * (.22 + .56 * spacing);

@@ -1,24 +1,23 @@
-import { flowBounds, flowNodeHeight, nodeWidth } from './flow-geometry.js';
+import { flowBounds, flowNodeHeight, nodeWidth, waterfallColumnGap } from './flow-geometry.js';
 import { connectedGroups, flowLinks, transitionTarget } from './flow-links.js';
 
 const gutter = 28;
-const rowGap = 20;
-const columnGap = 52;
-const stepGap = 92;
+const rowGap = 18;
+const branchGap = 56;
 const groupGap = 56;
-const preferredStackHeight = 800;
-const stackOffset = 100;
-const minimumShelfWidth = 1900;
+const shelfWidth = 1900;
 
-function takeSteps(entries, remaining, outgoing) {
-  const steps = [];
-  let step = entries.filter(block => remaining.delete(block.id));
-  while (step.length) {
-    steps.push(step);
-    // Visit each block at its shortest distance, in the order of the parent's buttons.
-    step = step.flatMap(block => outgoing.get(block.id).filter(next => remaining.delete(next.id)));
+function takeForest(entries, remaining, outgoing) {
+  const node = (block, depth) => ({ block, depth, height: flowNodeHeight(block), children: [] });
+  const roots = entries.filter(block => remaining.delete(block.id)).map(block => node(block, 0));
+  const nodes = [...roots];
+  // Breadth-first discovery picks the earliest parent and preserves button order within a branch.
+  for (const parent of nodes) {
+    parent.children = outgoing.get(parent.block.id).filter(block => remaining.delete(block.id))
+      .map(block => node(block, parent.depth + 1));
+    nodes.push(...parent.children);
   }
-  return steps;
+  return { roots, nodes };
 }
 
 function groupScenarios(blocks) {
@@ -26,7 +25,7 @@ function groupScenarios(blocks) {
   const outgoing = new Map(blocks.map(block => [block.id, flowLinks(block)
     .map(button => byId.get(transitionTarget(button))).filter(Boolean)]));
   const remaining = new Set(byId.keys());
-  const main = takeSteps(blocks.filter(block => block.type === 'start'), remaining, outgoing);
+  const main = takeForest(blocks.filter(block => block.type === 'start'), remaining, outgoing);
   const branches = [];
   const singles = [];
 
@@ -39,78 +38,76 @@ function groupScenarios(blocks) {
     const incoming = new Set(members.flatMap(block => outgoing.get(block.id))
       .filter(block => remaining.has(block.id)).map(block => block.id));
     const roots = members.filter(block => !incoming.has(block.id));
-    if (roots.length) branches.push(takeSteps(roots, remaining, outgoing));
+    if (roots.length) branches.push(takeForest(roots, remaining, outgoing));
     // A cycle may have no entry block. Use the first remaining block as its entry.
     for (const block of members) {
-      if (remaining.has(block.id)) branches.push(takeSteps([block], remaining, outgoing));
+      if (remaining.has(block.id)) branches.push(takeForest([block], remaining, outgoing));
     }
   }
   return { main, branches, singles };
 }
 
-function stackStep(blocks) {
-  const stacks = [];
-  let stack;
-  for (const block of blocks) {
-    const height = flowNodeHeight(block);
-    if (!stack || stack.height + rowGap + height > preferredStackHeight) {
-      stack = { placements: [], height: 0 };
-      stacks.push(stack);
+function measureColumn(parents) {
+  let minimum = 0;
+  const stacks = parents.map(parent => {
+    const height = parent.children.reduce((sum, child) => sum + child.height + rowGap, -rowGap);
+    const stack = { parent, minimum, height };
+    minimum += height + branchGap;
+    return stack;
+  });
+  return { stacks, height: minimum - branchGap };
+}
+
+function stackChildren(column, height) {
+  // Fit the stacks near their parents while preserving their order and the gaps between them.
+  const { stacks } = column;
+  const runs = [];
+  const average = ({ first, last, total }) => total / (last - first + 1);
+  for (const [index, stack] of stacks.entries()) {
+    const parentCenter = stack.parent.center ?? height / 2;
+    let run = { first: index, last: index, total: parentCenter - stack.height / 2 - stack.minimum };
+    while (runs.length && average(runs.at(-1)) > average(run)) {
+      const previous = runs.pop();
+      run = { first: previous.first, last: index, total: previous.total + run.total };
     }
-    const y = stack.height ? stack.height + rowGap : 0;
-    stack.placements.push({ id: block.id, y });
-    stack.height = y + height;
+    runs.push(run);
   }
-  return stacks;
-}
 
-function stackTop(column) {
-  return Math.min(column, 3) * stackOffset;
-}
-
-function packStep(blocks, nextStep) {
-  const stacks = stackStep(blocks);
-  if (stacks.length === 1 || !nextStep) return stacks;
-
-  const nextIds = new Set(nextStep.map(block => block.id));
-  const terminal = [], continuing = [];
-  for (const block of blocks) {
-    const leadsForward = flowLinks(block).some(button => nextIds.has(transitionTarget(button)));
-    (leadsForward ? continuing : terminal).push(block);
-  }
-  // Keep forward links close to the next step when the current one spans multiple columns.
-  return [...stackStep(terminal), ...stackStep(continuing)];
-}
-
-function packScenario(scenario) {
-  const steps = scenario.map((blocks, index) => packStep(blocks, scenario[index + 1]));
-  const height = Math.max(...steps.map(step => Math.max(...step.map(stack => stack.height)) + stackTop(step.length - 1)));
-  const placements = [];
-  let width = 0;
-  for (const [index, step] of steps.entries()) {
-    if (index) width += step.length > 1 || steps[index - 1].length > 1 ? stepGap : columnGap;
-    const stackHeight = height - stackTop(step.length - 1);
-    for (const [column, stack] of step.entries()) {
-      if (column) width += columnGap;
-      const top = Math.round((stackHeight - stack.height) / 2) + stackTop(column);
-      for (const { id, y } of stack.placements) placements.push({ id, x: width, y: top + y });
-      width += nodeWidth;
+  for (const run of runs) {
+    const offset = Math.max(0, Math.min(height - column.height, average(run)));
+    for (let index = run.first; index <= run.last; index++) {
+      const { parent, minimum } = stacks[index];
+      let top = minimum + offset;
+      for (const child of parent.children) {
+        child.center = top + child.height / 2;
+        top += child.height + rowGap;
+      }
     }
   }
-  return { placements, height, width };
+}
+
+function packScenario({ roots, nodes }) {
+  const parentsByColumn = [[{ children: roots }]];
+  for (const node of nodes) {
+    if (node.children.length) (parentsByColumn[node.depth + 1] ??= []).push(node);
+  }
+  const columns = parentsByColumn.map(measureColumn);
+  const height = Math.max(...columns.map(column => column.height));
+  for (const column of columns) stackChildren(column, height);
+  const placements = nodes.map(node => ({ id: node.block.id, x: node.depth * (nodeWidth + waterfallColumnGap),
+    y: Math.round(node.center - node.height / 2) }));
+  return { placements, height, width: placements.at(-1).x + nodeWidth };
 }
 
 function placeScenarios({ main, branches, singles }) {
   const positions = new Map();
   let left = gutter, top = gutter, shelfHeight = 0;
-  let shelfWidth = minimumShelfWidth;
   const place = ({ placements }) => {
     for (const { id, x, y } of placements) positions.set(id, { x: left + x, y: top + y });
   };
-  if (main.length) {
+  if (main.nodes.length) {
     const packed = packScenario(main);
     place(packed);
-    shelfWidth = Math.max(shelfWidth, packed.width);
     top += packed.height + groupGap;
   }
 
@@ -140,19 +137,17 @@ export function arrangeBlocks(blocks) {
   return placeScenarios(groupScenarios(blocks));
 }
 
-function stepsNeedLayout(steps) {
-  let minimumLeft = -Infinity;
-  for (const step of steps) {
-    const { left, right, top, bottom } = flowBounds(step);
-    if (left < minimumLeft) return true;
-    minimumLeft = right;
-    const singleStack = right - left <= nodeWidth + columnGap / 2;
-    if (singleStack && bottom - top > preferredStackHeight) {
-      const tallest = Math.max(...step.map(flowNodeHeight));
-      if (bottom - top > Math.max(preferredStackHeight, tallest) * 1.15) return true;
-    }
+function branchesNeedLayout({ nodes }) {
+  const columns = [];
+  for (const { block, depth } of nodes) {
+    const column = columns[depth] ??= { left: block.x, right: block.x + nodeWidth, previousY: -Infinity };
+    if (block.y < column.previousY) return true;
+    column.left = Math.min(column.left, block.x);
+    column.right = Math.max(column.right, block.x + nodeWidth);
+    column.previousY = block.y;
   }
-  return false;
+  return columns.some(({ left, right }, depth) =>
+    right - left > nodeWidth + waterfallColumnGap / 4 || (depth > 0 && columns[depth - 1].right > left));
 }
 
 function hasOverlappingBlocks(blocks) {
@@ -174,7 +169,7 @@ function footprint(blocks) {
 export function suggestCompactLayout(blocks) {
   if (blocks.length < 2) return null;
   const scenarios = groupScenarios(blocks);
-  if ([scenarios.main, ...scenarios.branches].some(stepsNeedLayout) || hasOverlappingBlocks(blocks)) {
+  if ([scenarios.main, ...scenarios.branches].some(branchesNeedLayout) || hasOverlappingBlocks(blocks)) {
     return placeScenarios(scenarios);
   }
   const currentArea = footprint(blocks);

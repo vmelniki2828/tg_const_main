@@ -1,4 +1,5 @@
-import { flowEdgePoints, flowNodeHeight, flowOutputY, nodeHeader, nodeWidth } from './flow-geometry.js';
+import { flowEdgePoints, flowEdgePorts, flowNodeHeight, flowOutputY, nodeHeader, nodeWidth,
+  waterfallColumnGap } from './flow-geometry.js';
 import { flowLinks, transitionTarget } from './flow-links.js';
 
 let loading;
@@ -31,6 +32,49 @@ export function flowConnections(positions) {
     group.forEach((link, index) => { link.inputY = first + gap * index; });
   }
   return { links, incoming };
+}
+
+function waterfallPaths(positions, routes) {
+  const channels = new Map();
+  const cards = [...positions.values()].map(card => ({
+    left: card.x, right: card.x + nodeWidth, top: card.y, bottom: card.y + flowNodeHeight(card),
+  }));
+  for (const [start, end] of routes) {
+    if (end.x - start.x !== waterfallColumnGap) return null;
+    const top = Math.min(start.y, end.y), bottom = Math.max(start.y, end.y);
+    if (cards.some(card => card.left < end.x && card.right > start.x
+      && card.top <= bottom && card.bottom >= top)) return null;
+    if (!channels.has(start.x)) channels.set(start.x, []);
+    channels.get(start.x).push({ start, end, top, bottom });
+  }
+
+  const occupied = [];
+  for (const [left, channel] of [...channels.entries()].sort(([a], [b]) => a - b)) {
+    channel.sort((a, b) => a.start.y - b.start.y);
+    for (const [index, { start, end }] of channel.entries()) {
+      const previous = channel[index - 1];
+      // Curves with identical x controls preserve vertical order if both sets of ports do.
+      if (previous && (start.y <= previous.start.y || end.y <= previous.end.y)) return null;
+    }
+    const right = left + waterfallColumnGap;
+    const top = Math.min(...channel.map(route => route.top));
+    const bottom = Math.max(...channel.map(route => route.bottom));
+    if (occupied.some(box => left < box.right && top <= box.bottom && bottom >= box.top)) return null;
+    occupied.push({ right, top, bottom });
+  }
+
+  return routes.map(([start, end]) => {
+    const middle = (start.x + end.x) / 2;
+    return `M ${start.x} ${start.y} C ${middle} ${start.y}, ${middle} ${end.y}, ${end.x} ${end.y}`;
+  });
+}
+
+export async function layoutFlowLinks(positions, links) {
+  const ports = links.map(({ from, to, index, inputY }) => flowEdgePorts(from, to, index, inputY));
+  const paths = waterfallPaths(positions, ports);
+  if (paths) return { routes: ports, paths };
+  const routes = routeFlowLinks(await loadFlowRouter(), positions, links);
+  return { routes, paths: flowPaths(routes) };
 }
 
 export function routeFlowLinks(Avoid, positions, links) {

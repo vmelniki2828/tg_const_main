@@ -5,7 +5,7 @@ import { blockTypes } from './data';
 import { availableBlockPosition, canvasGesture, clampZoom, flowBounds, moveNode,
   nodeHeader, nodeLink, nodeLinkInset, nodePreview, nodeSummary, nodeWidth, zoomAround } from './flow-geometry';
 import { connectedGroups, flowLinks, transitionTarget } from './flow-links';
-import { flowConnections, flowPaths, loadFlowRouter, routeFlowLinks } from './flow-routing';
+import { flowConnections, flowPaths, layoutFlowLinks, routeFlowLinks } from './flow-routing';
 import { requestFlowWork } from './flow-worker-client';
 import { blockAttachments, blockSummaryText } from './flow-content';
 import FlowBlockList from './FlowBlockList';
@@ -149,11 +149,8 @@ export default function FlowCanvas({
     const done = result => { if (active) setRouted({ positions, ...result }); };
     const timer = setTimeout(() => {
       cancel = requestFlowWork('routes', [...positions.values()], done, () => {
-        void loadFlowRouter().then(library => {
-          if (!active) return;
-          const routes = routeFlowLinks(library, positions, links);
-          done({ routes, paths: flowPaths(routes) });
-        }).catch(error => console.warn('Unable to initialize flow routing', error));
+        void layoutFlowLinks(positions, links).then(done)
+          .catch(error => console.warn('Unable to initialize flow routing', error));
       });
     }, 120);
     return () => { active = false; clearTimeout(timer); cancel?.(); };
