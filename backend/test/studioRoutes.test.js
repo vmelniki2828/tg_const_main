@@ -1,5 +1,7 @@
 const assert = require('node:assert/strict');
-const { once } = require('node:events');
+const { EventEmitter, once } = require('node:events');
+const https = require('node:https');
+const { Readable } = require('node:stream');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -15,6 +17,7 @@ const { hashPassword } = require('../adminPasswords');
 const { createAdminAuth } = require('../adminAuth');
 const { createStudioRouter } = require('../studioRoutes');
 const { createApproverReferrals } = require('../approverReferrals');
+const { lookupWithPublicFallback } = require('../providerDns');
 const { createApproverSettings, createApproverSettingsRouter } = require('../approverSettings');
 const { createStudioReferralLinks } = require('../studioReferralLinks');
 const { createStudioRuntime } = require('../telegramScenario');
@@ -51,6 +54,7 @@ async function mockApprover(endpoint, request) {
   assert.equal(endpoint.hostname, 'approver.example.test');
   const authorization = request.headers.authorization;
   approverRequests.push(authorization);
+  if (authorization === 'Bearer offline-key') throw Object.assign(new Error('getaddrinfo EAI_AGAIN'), { code: 'EAI_AGAIN' });
   if (![approverKey, nextApproverKey].some(key => authorization === 'Bearer ' + key)) {
     return new Response(null, { status: 401 });
   }
@@ -190,6 +194,9 @@ test('only a superadmin can configure the encrypted ApproverBot key, which can b
   reloadedClient.close();
 
   assert.equal((await configure({ key: 'rejected-key' })).status, 422);
+  const unavailable = await configure({ key: 'offline-key' });
+  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.data.error, 'ApproverBot тимчасово недоступний. Спробуйте ще раз.');
   assert.equal((await configure({ key: nextApproverKey })).status, 422);
   assert.equal((await search()).status, 200);
   assert.equal(approverRequests.at(-1), 'Bearer ' + approverKey);
@@ -200,6 +207,32 @@ test('only a superadmin can configure the encrypted ApproverBot key, which can b
   const lastCall = approverRequests.length;
   assert.equal((await search()).status, 409);
   assert.equal(approverRequests.length, lastCall);
+});
+
+test('ApproverBot HTTPS transport uses the fallback resolver and rejects redirects', async t => {
+  const endpoint = 'https://approver.example.test/mcp/technical/';
+  const transport = t.mock.method(https, 'request', (url, options, onResponse) => {
+    assert.equal(url.href, endpoint);
+    assert.equal(options.agent.options.lookup, lookupWithPublicFallback);
+    assert.equal(options.rejectUnauthorized, true);
+    assert.equal(options.signal.aborted, false);
+    const request = new EventEmitter();
+    request.end = payload => {
+      assert.equal(JSON.parse(payload).method, 'initialize');
+      const response = Readable.from([]);
+      response.statusCode = 307;
+      response.headers = { location: 'https://other.example.test/' };
+      onResponse(response);
+    };
+    return request;
+  });
+  const client = createApproverReferrals({ endpoint, key: approverKey });
+  try {
+    await assert.rejects(client.check(), { status: 503 });
+    assert.equal(transport.mock.callCount(), 1);
+  } finally {
+    client.close();
+  }
 });
 
 test('ApproverBot lookup, publish and sync keep the same URL button target without restarting the bot', async () => {

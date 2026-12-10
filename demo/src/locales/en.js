@@ -902,6 +902,8 @@ export default {
   "Налаштування ApproverBot змінилися. Оновіть сторінку.": "ApproverBot settings changed. Refresh the page.",
   "Некоректний запит налаштувань ApproverBot.": "Invalid ApproverBot settings request.",
   "Не вдалося зберегти налаштування ApproverBot.": "Could not save ApproverBot settings.",
+  "ApproverBot тимчасово недоступний. Спробуйте ще раз.": "ApproverBot is temporarily unavailable. Try again.",
+  "ApproverBot не повернув результат запиту.": "ApproverBot returned no result for the request.",
   "ApproverBot відхилив Bearer-ключ.": "ApproverBot rejected the Bearer key.",
   "Ключу потрібні права referral_links_list і referral_link_get.": "The key needs referral_links_list and referral_link_get permissions.",
   "Вкажіть ID каналів або надайте ключу право mcp_capabilities_get.": "Enter channel IDs or grant the key the mcp_capabilities_get permission.",

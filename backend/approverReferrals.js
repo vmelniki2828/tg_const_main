@@ -1,6 +1,40 @@
+const https = require('node:https');
+const { lookupWithPublicFallback } = require('./providerDns');
 const { studioError, referralChannelPattern, referralIdPattern } = require('./studioScenario');
 
 const defaultEndpoint = 'https://approverbot-backend.titanteam.org/mcp/technical/';
+const unavailable = 'ApproverBot тимчасово недоступний. Спробуйте ще раз.';
+const maxResponseBytes = 2 * 1024 * 1024;
+const approverAgent = new https.Agent({ keepAlive: true, lookup: lookupWithPublicFallback });
+
+function requestApprover(url, { method, headers, signal, body }) {
+  return new Promise((resolve, reject) => {
+    const request = https.request(url, { method, headers: { ...headers, 'content-length': Buffer.byteLength(body) },
+      signal, agent: approverAgent, rejectUnauthorized: true },
+      async response => {
+        try {
+          const chunks = [];
+          let size = 0;
+          for await (const chunk of response) {
+            size += chunk.length;
+            if (size > maxResponseBytes) throw new Error('ApproverBot response is too large');
+            chunks.push(chunk);
+          }
+          const status = response.statusCode;
+          resolve({
+            status,
+            ok: status >= 200 && status < 300,
+            headers: { get: name => response.headers[name.toLowerCase()] ?? null },
+            json: async () => JSON.parse(Buffer.concat(chunks).toString('utf8')),
+          });
+        } catch (error) {
+          reject(error);
+        }
+      });
+    request.once('error', reject);
+    request.end(body);
+  });
+}
 
 function readChannels(raw) {
   if (!raw) return new Map();
@@ -13,7 +47,7 @@ function readChannels(raw) {
 }
 
 function createApproverReferrals({ endpoint = process.env.APPROVER_MCP_URL || defaultEndpoint,
-  key, channels = new Map(), fetcher = fetch } = {}) {
+  key, channels = new Map(), fetcher = requestApprover } = {}) {
   const url = new URL(endpoint);
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
     throw new Error('APPROVER_MCP_URL must be an HTTPS endpoint');
@@ -32,14 +66,20 @@ function createApproverReferrals({ endpoint = process.env.APPROVER_MCP_URL || de
       authorization: 'Bearer ' + key, 'mcp-protocol-version': protocol };
     if (sessionId) headers['mcp-session-id'] = sessionId;
     const requestId = notification ? undefined : ++id;
-    const response = await fetcher(url, { method: 'POST', headers, redirect: 'error',
-      signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)]),
-      body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }) });
+    let response;
+    try {
+      response = await fetcher(url, { method: 'POST', headers, redirect: 'error',
+        signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)]),
+        body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }) });
+    } catch {
+      lifetime.signal.throwIfAborted();
+      throw studioError(503, unavailable);
+    }
     if ([401, 403].includes(response.status)) throw studioError(422, 'ApproverBot відхилив Bearer-ключ.');
-    if (!response.ok) throw studioError(response.status === 429 ? 429 : 503, 'ApproverBot тимчасово недоступний. Спробуйте ще раз.');
+    if (!response.ok) throw studioError(response.status === 429 ? 429 : 503, unavailable);
     if (method === 'initialize') sessionId = response.headers.get('mcp-session-id');
     if (notification) return undefined;
-    const reply = await response.json();
+    const reply = await response.json().catch(() => null);
     if (reply?.id !== requestId || !reply.result || reply.error) {
       throw studioError(503, 'ApproverBot не повернув результат запиту.');
     }
