@@ -1948,7 +1948,10 @@ const { createStudioResults } = require('./studioResults');
 const { createStudioLoyaltyRouter } = require('./studioLoyalty');
 const { createAdminVoucherRouter } = require('./adminVoucherRoutes');
 const { createAdminReportRouter } = require('./adminReportRoutes');
-app.use('/api/studio/reports', createAdminReportRouter(require('./models')));
+const { createOverviewReports } = require('./overviewReports');
+const overviewReports = createOverviewReports(() => mongoose.connection.db);
+let stopOverviewReports;
+app.use('/api/studio/reports', createAdminReportRouter(require('./models'), overviewReports));
 app.use('/api/studio/loyalty', createStudioLoyaltyRouter({ Bot, LoyaltyConfig }));
 app.use('/api/studio/vouchers', createAdminVoucherRouter({ Bot, LoyaltyConfig, LoyaltyPromoCode, PromoCode }));
 app.get('/api/studio/bots/:id/results/:blockId', createStudioResults({ Bot, User, QuizStats, TriviaStats, PromoCode }));
@@ -3449,6 +3452,7 @@ app.get('/api/loyalty-channel/:botId', async (req, res) => {
 async function shutdownServer(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
+  stopOverviewReports?.();
   console.log('Received ' + signal + ', shutting down...');
   await loyaltyJobs.recover();
   await Promise.all([...activeProcesses.keys()].map(botId => stopBot(botId, { deactivate: false })));
@@ -4240,6 +4244,7 @@ app.listen(PORT, HOST, async () => {
   });
   
   await loyaltyJobs.recover();
+  stopOverviewReports = overviewReports.start();
   console.log('✅ MongoDB connection confirmed, starting initialization...');
   
   // Загружаем активные боты из MongoDB

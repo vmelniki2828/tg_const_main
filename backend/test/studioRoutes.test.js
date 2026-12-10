@@ -16,6 +16,7 @@ const { createAdminAuth } = require('../adminAuth');
 const { createStudioRouter } = require('../studioRoutes');
 const { createStudioResults } = require('../studioResults');
 const { createAdminReportRouter } = require('../adminReportRoutes');
+const { createOverviewReports } = require('../overviewReports');
 const { createAdminVoucherRouter } = require('../adminVoucherRoutes');
 
 const origin = 'http://localhost:3000';
@@ -178,6 +179,40 @@ test('live reports scope dates, source filters, subscribers and activity paths t
   assert.equal(people.data.users[0].name, 'Ada G.');
   assert.equal(path.data.events[0].block, 'Quiz');
   await Promise.all([User.deleteMany({}), DailyUserActivity.deleteMany({}), UserNavigationPath.deleteMany({}), PromoCode.deleteMany({})]);
+});
+
+test('overview presets match live totals and reuse the saved snapshot across requests and restarts', async () => {
+  const end = '2026-01-30';
+  const clock = () => Date.parse(end + 'T09:00:00Z');
+  const overview = createOverviewReports(() => mongoose.connection.db, { clock });
+  await DailyUserActivity.create([
+    { botId: 'bot', userId: 5, date: new Date('2026-01-03') },
+    { botId: 'bot', userId: 5, date: new Date('2026-01-28') },
+    { botId: 'bot', userId: 6, date: new Date('2026-01-18') },
+    { botId: 'bot', userId: 7, date: new Date('2026-01-03') },
+    { botId: 'second', userId: 5, date: new Date('2026-01-29') },
+  ]);
+  await PromoCode.create({ botId: 'bot', quizId: '42', code: 'OVERVIEW-COHORT', activated: true, activatedAt: new Date('2026-01-21') });
+  try {
+    const running = overview.refresh();
+    assert.equal(overview.refresh(), running);
+    await running;
+    const { snapshotSummary } = await import('../../demo/server/snapshot-summary.js');
+    for (const [start, audience] of [['2026-01-24', 2], ['2026-01-17', 3], ['2026-01-01', 4]]) {
+      const report = await overview.read({ start, end });
+      assert.equal(report.active, audience);
+      assert.deepEqual(report, await snapshotSummary(mongoose.connection.db, new URLSearchParams({ start, end })));
+    }
+    const preset = { start: '2026-01-24', end };
+    await DailyUserActivity.create({ botId: 'bot', userId: 999, date: new Date(end) });
+    const restarted = createOverviewReports(() => mongoose.connection.db, { clock });
+    assert.equal((await restarted.read(preset)).active, 2);
+    await restarted.refresh();
+    assert.equal((await restarted.read(preset)).active, 3);
+  } finally {
+    await Promise.all([DailyUserActivity.deleteMany({}), PromoCode.deleteMany({})]);
+    await mongoose.connection.db.collection('admin_overview_cache').deleteMany({});
+  }
 });
 
 test('Studio uses the actual admin session and CSRF middleware without exposing the token', async () => {

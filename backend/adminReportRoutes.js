@@ -1,5 +1,6 @@
 const express = require('express');
 const { studioError } = require('./studioScenario');
+const { createOverviewReports } = require('./overviewReports');
 
 const QUERY_MS = 8000;
 const PAGE_SIZE = 30;
@@ -28,7 +29,7 @@ const joinedWithin = range => [{ $gte: [joinedDate, range.$gte] }, { $lt: [joine
 const byDay = field => ({ $dateToString: { date: field, format: '%Y-%m-%d' } });
 
 function createAdminReportRouter({ User, DailyUserActivity, BlockStats, ButtonStats, UserNavigationPath,
-  QuizStats, TriviaStats, PromoCode, LoyaltyPromoCode }) {
+  QuizStats, TriviaStats, PromoCode, LoyaltyPromoCode }, overview = createOverviewReports(() => User.db.db)) {
   const router = express.Router();
   const route = fn => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
   const outcomeModels = [
@@ -49,11 +50,9 @@ function createAdminReportRouter({ User, DailyUserActivity, BlockStats, ButtonSt
 
   async function summary(botId, query) {
     const range = dateRange(query);
-    if (query.members !== '1' || !botId) {
+    if (query.members !== '1') {
       const { snapshotSummary } = await import('../demo/server/snapshot-summary.js');
-      const params = new URLSearchParams({ start: query.start, end: query.end });
-      if (botId) params.set('bot', botId);
-      return snapshotSummary(User.db.db, params);
+      return snapshotSummary(User.db.db, new URLSearchParams({ start: query.start, end: query.end, bot: botId }));
     }
     const [people, activity, ...counts] = await Promise.all([
       reportUsers(botId, query, 'userId -_id'),
@@ -84,7 +83,7 @@ function createAdminReportRouter({ User, DailyUserActivity, BlockStats, ButtonSt
     return { active, daily };
   }
 
-  router.get('/overview', route(async (req, res) => res.json(await summary(null, req.query))));
+  router.get('/overview', route(async (req, res) => res.json(await overview.read(req.query))));
   router.get('/:botId/activity', route(async (req, res) => res.json(await summary(req.params.botId, req.query))));
 
   router.get('/:botId/sources', route(async (req, res) => {

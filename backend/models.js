@@ -110,6 +110,7 @@ const PromoCodeSchema = new mongoose.Schema({
 PromoCodeSchema.index({ allocationKey: 1 }, { unique: true, sparse: true });
 PromoCodeSchema.index({ botId: 1, quizId: 1, activated: 1, _id: 1 });
 PromoCodeSchema.index({ botId: 1, quizId: 1, activatedBy: 1, activated: 1 });
+PromoCodeSchema.index({ activatedAt: 1 }, { partialFilterExpression: { activated: true } });
 
 const LoyaltySchema = new mongoose.Schema({
   botId: { type: String, required: true },
@@ -202,6 +203,7 @@ LoyaltyPromoCodeSchema.index({ botId: 1, period: 1, activated: 1 });
 LoyaltyPromoCodeSchema.index({ allocationKey: 1 }, { unique: true, sparse: true });
 LoyaltyPromoCodeSchema.index({ botId: 1, activatedBy: 1, period: 1, activated: 1 });
 LoyaltyPromoCodeSchema.index({ botId: 1, activated: 1, activatedAt: 1, activatedBy: 1 });
+LoyaltyPromoCodeSchema.index({ activatedAt: 1 }, { partialFilterExpression: { activated: true } });
 
 const LoyaltyCheckJobSchema = new mongoose.Schema({
   botId: { type: String, required: true },
@@ -253,6 +255,7 @@ const DailyUserActivitySchema = new mongoose.Schema({
 // Уникальный индекс для botId + date + userId
 DailyUserActivitySchema.index({ botId: 1, date: 1, userId: 1 }, { unique: true });
 DailyUserActivitySchema.index({ botId: 1, date: -1 });
+DailyUserActivitySchema.index({ date: 1, botId: 1, userId: 1 });
 
 // Уникальный индекс для botId + date
 DailyActivityStatsSchema.index({ botId: 1, date: 1 }, { unique: true });
