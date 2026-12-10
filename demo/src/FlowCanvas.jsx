@@ -4,7 +4,7 @@ import { ArrowDownRight, CirclePlay, Grip, Hand, Link2, LocateFixed, Maximize, M
 import { blockTypes } from './data';
 import { availableBlockPosition, canvasGesture, clampZoom, flowBounds, moveNode,
   nodeHeader, nodeLink, nodeLinkInset, nodePreview, nodeSummary, nodeWidth, zoomAround } from './flow-geometry';
-import { connectedGroups, flowLinks } from './flow-links';
+import { connectedGroups, flowLinks, transitionTarget } from './flow-links';
 import { flowConnections, flowPaths, loadFlowRouter, routeFlowLinks } from './flow-routing';
 import { requestFlowWork } from './flow-worker-client';
 import { blockAttachments, blockSummaryText } from './flow-content';
@@ -58,8 +58,9 @@ function Node({ block, point, selected, positions, incoming, select, jump, move,
     {links.length > 0 && <ul className="node-links">
       {links.map(button => {
         const label = button.onSuccess ? t(button.label) : button.label;
+        const target = transitionTarget(button);
         return <li key={button.id} data-node-output={button.id}>
-          {positions.has(button.target) ? <button type="button" onClick={() => jump(button.target)} title={label}
+          {positions.has(target) ? <button type="button" onClick={() => jump(target)} title={label}
             onPointerEnter={() => highlight({ from: block.id, button: button.id })} onPointerLeave={() => highlight(null)}
             onFocus={() => highlight({ from: block.id, button: button.id })} onBlur={() => highlight(null)}>
             <ArrowDownRight size={13} /><span>{label || t("Перейти до блоку")}</span>

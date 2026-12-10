@@ -71,20 +71,66 @@ test('layout groups real branches, preserves links and keeps disconnected blocks
   }
 });
 
-test('wide branches wrap and scattered scenarios open with an unsaved compact layout', () => {
+test('wide steps stay in a single column with room for cards of different heights', () => {
   const leaves = Array.from({ length: 20 }, (_, index) => ({
     id: 'leaf-' + index, type: 'message', x: 900 + index * 300, y: 100 + index * 300, buttons: [],
+    assets: index % 2 ? [{ name: 'photo.jpg' }] : [],
   }));
   const block = { id: 'start', type: 'start', x: 60, y: 60, buttons: leaves.map(leaf => ({ id: leaf.id, target: leaf.id })) };
   const blocks = [block, ...leaves];
   const positions = suggestCompactLayout(blocks);
   assert.ok(positions);
   const compact = blocks.map(block => ({ ...block, ...positions.get(block.id) }));
-  const bounds = flowBounds(compact);
-  assert.ok(bounds.bottom - bounds.top <= 840);
-  assert.ok(new Set(leaves.map(leaf => positions.get(leaf.id).x)).size > 1);
+  assert.equal(new Set(compact.slice(1).map(leaf => leaf.x)).size, 1);
+  for (let index = 2; index < compact.length; index++) {
+    assert.ok(compact[index].y > compact[index - 1].y + flowNodeHeight(compact[index - 1]));
+  }
   assert.equal(suggestCompactLayout(compact), null);
   assert.equal(blocks[0].x, 60);
+});
+
+test('layout uses the shortest path from start even with shortcuts, return links and cycles', () => {
+  const block = (id, targets, type = 'message') => ({
+    id, type, buttons: targets.map(target => ({ id: target, target })),
+  });
+  const blocks = [
+    block('late', ['early', 'start']),
+    block('external', ['early', 'detour']),
+    block('early', ['middle']),
+    block('middle', ['late']),
+    block('detour', ['external']),
+    block('start', ['early', 'shortcut'], 'start'),
+    block('shortcut', ['early']),
+    { ...block('website', []), buttons: [{ id: 'link', target: 'start', action: 'url', url: 'https://example.com' }] },
+  ];
+  const positions = arrangeBlocks(blocks);
+  const x = id => positions.get(id).x;
+  const y = id => positions.get(id).y;
+  const stride = x('early') - x('start');
+  assert.ok(stride > nodeWidth);
+  assert.equal(x('shortcut'), x('early'));
+  assert.ok(y('early') < y('shortcut'));
+  assert.equal(x('middle'), x('start') + stride * 2);
+  assert.equal(x('late'), x('start') + stride * 3);
+  assert.equal(x('external'), x('start'));
+  assert.equal(x('detour'), x('early'));
+  const positioned = blocks.map(item => ({ ...item, ...positions.get(item.id) }));
+  const main = flowBounds(positioned.filter(item => ['start', 'early', 'middle', 'late', 'shortcut'].includes(item.id)));
+  assert.ok(y('external') > main.bottom);
+  assert.ok(y('website') > main.bottom);
+  const { links } = flowConnections(new Map(positioned.map(item => [item.id, item])));
+  assert.ok(links.some(link => link.from.id === 'late' && link.to.id === 'start'));
+  assert.ok(links.every(link => link.from.id !== 'website'));
+});
+
+test('misordered or overlapping cards get a layout preview even when the saved layout is compact', () => {
+  const start = { id: 'start', type: 'start', x: 28, y: 28, buttons: [{ target: 'first' }] };
+  const first = { id: 'first', x: 580, y: 28, buttons: [{ target: 'second' }] };
+  const second = { id: 'second', x: 304, y: 28 };
+  const misordered = suggestCompactLayout([start, first, second]);
+  assert.ok(misordered.get('first').x < misordered.get('second').x);
+  const overlaps = suggestCompactLayout([start, { ...first, x: 304 }, { id: 'single', x: 310, y: 30 }]);
+  assert.ok(overlaps.get('single').y > overlaps.get('first').y + flowNodeHeight(first));
 });
 
 test('connections keep their ports and route separately around intervening cards', async () => {

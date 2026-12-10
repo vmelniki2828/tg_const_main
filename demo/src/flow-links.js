@@ -7,6 +7,10 @@ export function flowLinks(block) {
     ? [...buttons, { id: 'success', label: 'Після успіху', onSuccess: true, target: block.successTarget }] : buttons;
 }
 
+export function transitionTarget(button) {
+  if (!button.url && buttonAction(button) === 'transition') return button.target;
+}
+
 function telegramStartTarget(address, botHandle) {
   if (!address) return undefined;
   const url = new URL(address);
@@ -38,7 +42,7 @@ export function reachableScenario(blocks, handle = '') {
     for (const link of flowLinks(block)) {
       const action = buttonAction(link);
       const directLink = botHandle && action === 'url' ? telegramStartTarget(buttonUrl(link), botHandle) : undefined;
-      const target = !link.url && action === 'transition' ? link.target : directLink;
+      const target = transitionTarget(link) ?? directLink;
       if (byId.has(target)) visited.add(target);
     }
     if (botHandle) {
@@ -54,7 +58,8 @@ export function reachableScenario(blocks, handle = '') {
 export function connectedGroups(blocks) {
   const related = new Map(blocks.map(block => [block.id, new Set()]));
   for (const block of blocks) {
-    for (const { target } of flowLinks(block)) {
+    for (const button of flowLinks(block)) {
+      const target = transitionTarget(button);
       if (!related.has(target)) continue;
       related.get(block.id).add(target);
       related.get(target).add(block.id);

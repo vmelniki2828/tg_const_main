@@ -1,5 +1,5 @@
 import { flowEdgePoints, flowNodeHeight, flowOutputY, nodeHeader, nodeWidth } from './flow-geometry.js';
-import { flowLinks } from './flow-links.js';
+import { flowLinks, transitionTarget } from './flow-links.js';
 
 let loading;
 export function loadFlowRouter() {
@@ -15,7 +15,7 @@ export function flowConnections(positions) {
   const links = [];
   for (const from of positions.values()) {
     for (const [index, button] of flowLinks(from).entries()) {
-      const to = positions.get(button.target);
+      const to = positions.get(transitionTarget(button));
       if (!to) continue;
       const link = { from, to, button, index };
       if (!incoming.has(to.id)) incoming.set(to.id, []);
