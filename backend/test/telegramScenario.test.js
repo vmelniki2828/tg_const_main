@@ -103,7 +103,7 @@ test('sends Reply and Inline in separate Telegram objects and preserves preferen
 test('loyalty message separates the status and rewards and escapes voucher codes', () => {
   const periods = [
     { id: '1d', name: 'Старт & бонус', duration: { amount: 1, unit: 'day' }, threshold: 1440 * 60000,
-      enabled: true, message: '"\nНаграда <тут>\n[Условия](https://example.test/)\n"' },
+      enabled: true, message: '"Награда <тут>\nУсловие "бонус"\n[Условия](https://example.test/)\n"' },
     { id: '7d', duration: { amount: 7, unit: 'day' }, threshold: 7 * 1440 * 60000, enabled: true },
   ];
   const message = formatLoyaltyMessage({
@@ -112,7 +112,7 @@ test('loyalty message separates the status and rewards and escapes voucher codes
   });
   assert.match(message, /<b>🎁 Система лояльности<\/b>\n\n📅 Вы с нами: <b>1 день, 1 минута<\/b>\nСтатус: 🟢 Подписан/);
   assert.match(message, /Следующий бонус · 7 дней<\/b>\nОсталось: 5 дней, 23 часа, 59 минут/);
-  assert.match(message, /<b>Старт &amp; бонус<\/b> · 10\.12\.2026\nНаграда &lt;тут&gt;\n<a href="https:\/\/example\.test\/">Условия<\/a>\n🎫 Промокод: <code>A&lt;&amp;&gt;<\/code>/);
+  assert.match(message, /<b>Старт &amp; бонус<\/b> · 10\.12\.2026\nНаграда &lt;тут&gt;\nУсловие "бонус"\n<a href="https:\/\/example\.test\/">Условия<\/a>\n🎫 Промокод: <code>A&lt;&amp;&gt;<\/code>/);
   assert.doesNotMatch(message, /^"$/m);
 });
 

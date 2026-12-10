@@ -20,8 +20,11 @@ function periodLabel(period) {
 
 function rewardText(message) {
   if (typeof message !== 'string') return '';
-  const text = message.trim().replace(/^"\s*\r?\n|\r?\n\s*"$/g, '').trim();
-  return formatLegacyMessage(text.includes('\n') && text.startsWith('"') && text.endsWith('"') ? text.slice(1, -1).trim() : text);
+  const text = message.trim();
+  const unwrapped = text.includes('\n') && text.startsWith('"') && text.endsWith('"')
+    ? text.slice(1, -1)
+    : text.replace(/^"\s*\r?\n|\r?\n\s*"$/g, '');
+  return formatLegacyMessage(unwrapped.trim());
 }
 
 function formatLoyaltyMessage({ elapsed, isSubscribed, periods, vouchers }) {
