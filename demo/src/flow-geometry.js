@@ -8,7 +8,6 @@ export const nodeSummary = 53;
 export const nodePreview = 48;
 export const nodeLink = 21;
 export const nodeLinkInset = 3;
-const inset = 16;
 const minZoom = .05;
 const maxZoom = 2;
 
@@ -19,8 +18,26 @@ export function clampZoom(scale) {
 export function zoomAround(view, scale, anchor) {
   const zoom = clampZoom(scale);
   const ratio = zoom / view.zoom;
-  return { zoom, left: Math.max(0, (view.left + anchor.x) * ratio - anchor.x),
-    top: Math.max(0, (view.top + anchor.y) * ratio - anchor.y) };
+  return { zoom, left: (view.left + anchor.x) * ratio - anchor.x,
+    top: (view.top + anchor.y) * ratio - anchor.y };
+}
+
+export function expandFlowFrame(frame, bounds, view, { width, height }) {
+  const { zoom } = view;
+  const left = view.left / zoom, top = view.top / zoom;
+  const right = left + width / zoom, bottom = top + height / zoom;
+  const margin = 48;
+  const next = {
+    left: Math.min(frame?.left ?? Infinity, bounds.left - margin),
+    top: Math.min(frame?.top ?? Infinity, bounds.top - margin),
+    right: Math.max(frame?.right ?? -Infinity, bounds.right + margin),
+    bottom: Math.max(frame?.bottom ?? -Infinity, bounds.bottom + margin),
+  };
+  if ((left - next.left) * zoom < margin) next.left = left - Math.max(width, margin * 2) / zoom;
+  if ((top - next.top) * zoom < margin) next.top = top - Math.max(height, margin * 2) / zoom;
+  if ((next.right - right) * zoom < margin) next.right = right + Math.max(width, margin * 2) / zoom;
+  if ((next.bottom - bottom) * zoom < margin) next.bottom = bottom + Math.max(height, margin * 2) / zoom;
+  return next;
 }
 
 export function canvasGesture({ button, ctrlKey, pointerType, onNode, onHandle }, handMode) {
@@ -31,7 +48,7 @@ export function canvasGesture({ button, ctrlKey, pointerType, onNode, onHandle }
 }
 
 export function moveNode(position, x, y) {
-  return { x: Math.max(inset, position.x + x), y: Math.max(inset, position.y + y) };
+  return { x: position.x + x, y: position.y + y };
 }
 
 export function flowBounds(points) {
@@ -80,7 +97,7 @@ export function flowEdgePoints(from, to, index, inputY) {
     return [start, { x: middle, y: y1 }, { x: middle, y: y2 }, end];
   }
   const outer = 12 + (index % 4) * 3;
-  const above = Math.max(4, Math.min(from.y, to.y) - outer);
+  const above = Math.min(from.y, to.y) - outer;
   return [start, { x: x1 + outer, y: y1 }, { x: x1 + outer, y: above },
     { x: x2 - outer, y: above }, { x: x2 - outer, y: y2 }, end];
 }

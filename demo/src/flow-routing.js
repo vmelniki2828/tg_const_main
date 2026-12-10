@@ -34,47 +34,58 @@ export function flowConnections(positions) {
   return { links, incoming };
 }
 
-function waterfallPaths(positions, routes) {
+function waterfallPaths(positions, ports, orthogonal) {
   const channels = new Map();
   const cards = [...positions.values()].map(card => ({
     left: card.x, right: card.x + nodeWidth, top: card.y, bottom: card.y + flowNodeHeight(card),
   }));
-  for (const [start, end] of routes) {
-    if (end.x - start.x !== waterfallColumnGap) return null;
+  for (const [index, [start, end]] of ports.entries()) {
+    if (end.x - start.x !== waterfallColumnGap) continue;
     const top = Math.min(start.y, end.y), bottom = Math.max(start.y, end.y);
-    if (cards.some(card => card.left < end.x && card.right > start.x
-      && card.top <= bottom && card.bottom >= top)) return null;
     if (!channels.has(start.x)) channels.set(start.x, []);
-    channels.get(start.x).push({ start, end, top, bottom });
+    channels.get(start.x).push({ index, start, end, top, bottom });
   }
 
+  const paths = Array(ports.length).fill(null);
   const occupied = [];
   for (const [left, channel] of [...channels.entries()].sort(([a], [b]) => a - b)) {
     channel.sort((a, b) => a.start.y - b.start.y);
-    for (const [index, { start, end }] of channel.entries()) {
-      const previous = channel[index - 1];
-      // Curves with identical x controls preserve vertical order if both sets of ports do.
-      if (previous && (start.y <= previous.start.y || end.y <= previous.end.y)) return null;
-    }
+    // Curves with identical x controls preserve vertical order if both sets of ports do.
+    if (channel.some(({ start, end }, i) => i > 0
+      && (start.y <= channel[i - 1].start.y || end.y <= channel[i - 1].end.y))) continue;
     const right = left + waterfallColumnGap;
     const top = Math.min(...channel.map(route => route.top));
     const bottom = Math.max(...channel.map(route => route.bottom));
-    if (occupied.some(box => left < box.right && top <= box.bottom && bottom >= box.top)) return null;
+    if (occupied.some(box => left < box.right && top <= box.bottom && bottom >= box.top)) continue;
+    if (cards.some(card => card.left < right && card.right > left && card.top <= bottom && card.bottom >= top)) continue;
+    if (orthogonal) {
+      const curved = new Set(channel.map(route => route.index));
+      const crossesChannel = orthogonal.some((route, index) => !curved.has(index) && route.some((b, i) => {
+        if (i === 0) return false;
+        const a = route[i - 1];
+        return Math.min(a.x, b.x) < right && Math.max(a.x, b.x) > left
+          && Math.min(a.y, b.y) <= bottom && Math.max(a.y, b.y) >= top;
+      }));
+      if (crossesChannel) continue;
+    }
     occupied.push({ right, top, bottom });
+    const middle = (left + right) / 2;
+    for (const { index, start, end } of channel) {
+      paths[index] = `M ${start.x} ${start.y} C ${middle} ${start.y}, ${middle} ${end.y}, ${end.x} ${end.y}`;
+    }
   }
-
-  return routes.map(([start, end]) => {
-    const middle = (start.x + end.x) / 2;
-    return `M ${start.x} ${start.y} C ${middle} ${start.y}, ${middle} ${end.y}, ${end.x} ${end.y}`;
-  });
+  return paths;
 }
 
 export async function layoutFlowLinks(positions, links) {
   const ports = links.map(({ from, to, index, inputY }) => flowEdgePorts(from, to, index, inputY));
   const paths = waterfallPaths(positions, ports);
-  if (paths) return { routes: ports, paths };
+  if (paths.every(Boolean)) return { routes: ports, paths };
   const routes = routeFlowLinks(await loadFlowRouter(), positions, links);
-  return { routes, paths: flowPaths(routes) };
+  const curves = waterfallPaths(positions, ports, routes);
+  const pathsWithCrossings = flowPaths(routes.map((route, index) => curves[index] ? [] : route));
+  return { routes: routes.map((route, index) => curves[index] ? ports[index] : route),
+    paths: pathsWithCrossings.map((path, index) => curves[index] ?? path) };
 }
 
 export function routeFlowLinks(Avoid, positions, links) {
@@ -152,7 +163,6 @@ function separateTracks(routes, positions) {
         const [start, end] = [points[index], points[index + 1]];
         for (let step = 1; step <= 12; step++) {
           const lane = track + Math.ceil(step / 2) * gap * (step % 2 ? 1 : -1);
-          if (lane < trackGap) continue;
           const entry = { ...start, [perpendicular]: lane };
           const exit = { ...end, [perpendicular]: lane };
           const moved = [segment(points[index - 1], entry), segment(entry, exit), segment(exit, points[index + 2])];

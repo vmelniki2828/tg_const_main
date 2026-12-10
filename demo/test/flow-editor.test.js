@@ -4,7 +4,7 @@ import { archiveAsset } from '../server/projection/values.js';
 import { restoreFlowThumbnails } from '../server/restore-flow-thumbnails.js';
 import { decodeAttachmentName } from '../src/attachment-name.js';
 import { arrangeBlocks, suggestCompactLayout } from '../src/arrange-flow.js';
-import { canvasGesture, flowBounds, flowEdgePoints, flowNodeHeight, moveNode, nodeWidth, waterfallColumnGap,
+import { canvasGesture, expandFlowFrame, flowBounds, flowEdgePoints, flowNodeHeight, moveNode, nodeWidth, waterfallColumnGap,
   zoomAround } from '../src/flow-geometry.js';
 import { connectedGroups } from '../src/flow-links.js';
 import { flowConnections, flowPaths, layoutFlowLinks, loadFlowRouter, routeFlowLinks } from '../src/flow-routing.js';
@@ -20,12 +20,25 @@ test('canvas navigation takes priority over block dragging for Ctrl, right click
   assert.equal(canvasGesture({ ...handle, onHandle: false, onNode: false, pointerType: 'touch' }, false), null);
 });
 
-test('wheel zoom keeps the world point under the pointer and node movement stays on the canvas', () => {
+test('wheel zoom preserves the world point under the pointer even in negative coordinates', () => {
   const cursor = { x: 300, y: 150 };
   const view = { left: 200, top: 50, zoom: 1 };
   assert.deepEqual(zoomAround(view, 1.5, cursor), { left: 450, top: 150, zoom: 1.5 });
-  assert.deepEqual(zoomAround(view, 0, cursor), { left: 0, top: 0, zoom: .05 });
-  assert.deepEqual(moveNode({ x: 50, y: 50 }, 30, -70), { x: 80, y: 16 });
+  assert.deepEqual(zoomAround(view, 0, cursor), { left: -275, top: -140, zoom: .05 });
+  assert.deepEqual(moveNode({ x: 50, y: 50 }, -80, -70), { x: -30, y: -20 });
+});
+
+test('viewport keeps room to pan above the first blocks and keeps room after edits', () => {
+  const size = { width: 1000, height: 700 };
+  const bounds = { left: 20, top: 20, right: 800, bottom: 800 };
+  let area = expandFlowFrame(null, bounds, { zoom: 1, left: 0, top: 0 }, size);
+  for (const top of [-600, -1200, -2000, -3200]) {
+    const before = area;
+    area = expandFlowFrame(before, bounds, { zoom: 1, left: 0, top }, size);
+    assert.ok(area.top < top);
+    assert.ok(area.top <= before.top && area.bottom >= before.bottom);
+    assert.deepEqual(expandFlowFrame(area, { ...bounds, bottom: 200 }, { zoom: 1, left: 0, top }, size), area);
+  }
 });
 
 test('archive attachments restore Latin-1 and Windows-1252 filename corruption without changing valid text', () => {
@@ -159,6 +172,24 @@ test('misordered or overlapping cards get a layout preview even when the saved l
   assert.ok(misordered.get('first').x < misordered.get('second').x);
   const overlaps = suggestCompactLayout([start, { ...first, x: 304 }, { id: 'single', x: 310, y: 30 }]);
   assert.ok(overlaps.get('single').y > overlaps.get('first').y + flowNodeHeight(first));
+});
+
+test('crowded ending menus move sideways as a stack and stay level with their parents', () => {
+  const node = (id, ids, type = 'message') => ({ id, type, buttons: ids.map(target => ({ target })) });
+  const leaves = (prefix, count) => Array.from({ length: count }, (_, index) => node(prefix + index, []));
+  const first = leaves('a', 5), second = leaves('b', 5);
+  const blocks = [node('start', ['first', 'second'], 'start'),
+    node('first', first.map(block => block.id)), node('second', second.map(block => block.id)), ...first, ...second];
+  const layout = arrangeBlocks(blocks);
+  const positioned = list => list.map(block => ({ ...block, ...layout.get(block.id) }));
+  const firstStack = flowBounds(positioned(first)), secondStack = flowBounds(positioned(second));
+  const [a, b] = positioned(blocks.slice(1, 3));
+  assert.equal(a.x, b.x);
+  assert.equal(firstStack.left, a.x + nodeWidth + waterfallColumnGap);
+  assert.ok(secondStack.left > firstStack.right);
+  assert.ok(Math.abs((firstStack.top + firstStack.bottom) / 2 - (a.y + flowNodeHeight(a) / 2)) < 1);
+  assert.ok(Math.abs((secondStack.top + secondStack.bottom) / 2 - (b.y + flowNodeHeight(b) / 2)) < 1);
+  assert.equal(suggestCompactLayout(positioned(blocks)), null);
 });
 
 test('ordered links in a clear column gap curve between their ports', async () => {

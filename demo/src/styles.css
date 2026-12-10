@@ -389,15 +389,16 @@ button.table-bot:hover strong { color: var(--primary-dark); text-decoration: und
 .flow-block-list strong, .flow-block-list small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .flow-block-list small { margin-top: 3px; color: var(--subtle); font-size: 11px; }
 .canvas-scroll {
-  flex: 1; height: 100%; min-height: 0; overflow: auto; overscroll-behavior: contain; padding-bottom: 105px;
+  flex: 1; height: 100%; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none;
   background-color: #eef3fb; background-image: radial-gradient(#bfcee9 1px, transparent 1px); background-size: 18px 18px;
 }
 .canvas-scroll:focus-visible { outline-offset: -3px; }
 .canvas-scroll.pan-enabled { cursor: grab; touch-action: none; }
 .canvas-scroll.is-dragging, .canvas-scroll.is-dragging * { cursor: grabbing; }
 .canvas-spacer { position: relative; overflow: hidden; }
-.canvas { position: absolute; inset: 0 auto auto 0; transform-origin: top left; }
-.edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.canvas { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; transform-origin: top left;
+  transform: translate(var(--flow-x, 0px), var(--flow-y, 0px)) scale(var(--flow-zoom, 1)); }
+.edges { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .flow-node { position: absolute; width: var(--node-width); background: white; border: 1px solid #dae5f7; border-radius: 10px; box-shadow: 0 4px 14px #21396712; overflow: hidden; }
 .flow-node.selected { z-index: 1; border-color: #4c6bf2; box-shadow: 0 0 0 2px #3159e827, 0 6px 17px #21396712; }
 .flow-node[data-validation-error] { border-color: #b82443; outline: 2px solid #b82443; outline-offset: 2px; z-index: 2; }

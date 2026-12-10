@@ -7,6 +7,7 @@ import { availableBlockPosition, canvasGesture, clampZoom, flowBounds, moveNode,
 import { connectedGroups, flowLinks, transitionTarget } from './flow-links';
 import { flowConnections, flowPaths, layoutFlowLinks, routeFlowLinks } from './flow-routing';
 import { requestFlowWork } from './flow-worker-client';
+import { useFlowViewport } from './use-flow-viewport';
 import { blockAttachments, blockSummaryText } from './flow-content';
 import FlowBlockList from './FlowBlockList';
 import { BlockCheckbox, BlockSelectionBar } from './BlockSelection';
@@ -16,6 +17,12 @@ import { Button, IconButton } from './ui';
 export const blockIcons = { start: CirclePlay, message: MessageSquare, quiz: Trophy, trivia: Shapes };
 const keyMovement = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] };
 const center = element => ({ x: element.clientWidth / 2, y: element.clientHeight / 2 });
+const edgeSpeed = (point, start, end) => {
+  const margin = 42, speed = 24;
+  if (point < start + margin) return -speed * Math.min(1, (start + margin - point) / margin);
+  if (point > end - margin) return speed * Math.min(1, (point - end + margin) / margin);
+  return 0;
+};
 const views = [['canvas', 'Уся схема'], ['branch', 'Вибрана гілка'], ['list', 'Список']];
 const nodeDimensions = {
   '--node-width': nodeWidth + 'px', '--node-header': nodeHeader + 'px', '--node-summary': nodeSummary + 'px',
@@ -94,7 +101,6 @@ export default function FlowCanvas({
   blocks, selected, select, move, add, layoutPreview, canRestoreLayout, layoutVersion, changeLayout,
   identity, actions, inspectorOpen, setInspectorOpen, renderInspector, selection, publicationError,
 }) {
-  const [camera, setCamera] = useState({ zoom: 1, left: 0, top: 0 });
   const [mode, setMode] = useState('canvas');
   const [hand, setHand] = useState(false);
   const [dragging, setDragging] = useState(null);
@@ -103,14 +109,13 @@ export default function FlowCanvas({
   const [announcement, announce] = useState('');
   const [routed, setRouted] = useState(null);
   const viewport = useRef(null);
+  const spacer = useRef(null);
   const controls = useRef(null);
   const inspector = useRef(null);
   const inspectorToggle = useRef(null);
   const inspectorId = useId();
-  const pendingCamera = useRef(null);
   const gesture = useRef(null);
-  const scaleRef = useRef(1);
-  const zoom = camera.zoom;
+  const autoScrollFrame = useRef(0);
   const selecting = Boolean(selection);
   const showInspector = inspectorOpen && !selecting;
   const groups = useMemo(() => connectedGroups(blocks), [blocks]);
@@ -140,8 +145,7 @@ export default function FlowCanvas({
     }
     return area;
   }, [positions, routes]);
-  const width = Math.max(920, bounds.right + 48);
-  const height = Math.max(550, bounds.bottom + 32);
+  const { zoom, readView, moveView } = useFlowViewport(viewport, spacer, bounds, mode !== 'list');
 
   useEffect(() => {
     if (moving || mode === 'list' || !links.length) return;
@@ -160,22 +164,12 @@ export default function FlowCanvas({
     if (selecting) setHand(false);
   }, [selecting]);
 
-  const applyCamera = useCallback(next => {
-    pendingCamera.current = next;
-    setCamera(next);
-  }, []);
-  useLayoutEffect(() => {
-    viewport.current.scrollTo(camera.left, camera.top);
-    scaleRef.current = camera.zoom;
-    pendingCamera.current = null;
-  }, [camera]);
-
   const focusNode = useCallback((block, scale) => {
     if (!block) return;
     const view = center(viewport.current);
-    applyCamera({ zoom: scale, left: (block.x + nodeWidth / 2) * scale - view.x,
+    moveView({ zoom: scale, left: (block.x + nodeWidth / 2) * scale - view.x,
       top: (block.y + 70) * scale - view.y });
-  }, [applyCamera]);
+  }, [moveView]);
   const initial = useRef(byId.get(selected) || blocks[0]);
   useLayoutEffect(() => { focusNode(initial.current, 1); }, [focusNode]);
   const lastView = useRef({ mode, layoutVersion, publicationError });
@@ -185,22 +179,22 @@ export default function FlowCanvas({
     lastView.current = { mode, layoutVersion, publicationError };
     if (newError && mode === 'list') setMode('canvas');
     if ((changed || newError) && mode !== 'list') {
-      focusNode(byId.get(selected) ?? byId.get(initial.current?.id), Math.max(.9, scaleRef.current));
+      focusNode(byId.get(selected) ?? byId.get(initial.current?.id), Math.max(.9, readView().zoom));
     }
-  }, [byId, selected, mode, layoutVersion, publicationError, focusNode]);
+  }, [byId, selected, mode, layoutVersion, publicationError, focusNode, readView]);
   const previous = useRef(blocks);
   useLayoutEffect(() => {
     if (blocks.length > previous.current.length && !previous.current.some(block => block.id === selected)) {
-      focusNode(blocks.find(block => block.id === selected), Math.max(scaleRef.current, .9));
+      focusNode(blocks.find(block => block.id === selected), Math.max(readView().zoom, .9));
     }
     previous.current = blocks;
-  }, [blocks, selected, focusNode]);
+  }, [blocks, selected, focusNode, readView]);
 
   const zoomAt = useCallback((multiplier, anchor) => {
     const surface = viewport.current;
-    const current = pendingCamera.current || { zoom: scaleRef.current, left: surface.scrollLeft, top: surface.scrollTop };
-    applyCamera(zoomAround(current, current.zoom * multiplier, anchor || center(surface)));
-  }, [applyCamera]);
+    const current = readView();
+    moveView(zoomAround(current, current.zoom * multiplier, anchor || center(surface)));
+  }, [moveView, readView]);
   useEffect(() => {
     const surface = viewport.current;
     function onWheel(event) {
@@ -213,6 +207,7 @@ export default function FlowCanvas({
     surface.addEventListener('wheel', onWheel, { passive: false });
     return () => surface.removeEventListener('wheel', onWheel);
   }, [zoomAt]);
+  useEffect(() => () => cancelAnimationFrame(autoScrollFrame.current), []);
 
   function startGesture(event) {
     if (gesture.current || !event.isPrimary) return;
@@ -220,34 +215,53 @@ export default function FlowCanvas({
     const mode = canvasGesture({ button: event.button, ctrlKey: event.ctrlKey, pointerType: event.pointerType,
       onNode: Boolean(node), onHandle: Boolean(event.target.closest('[data-node-drag]')) }, hand);
     if (!mode) return;
-    const surface = event.currentTarget;
+    const surface = viewport.current;
     const block = mode === 'move' ? positions.get(node.dataset.nodeId) : null;
     event.preventDefault();
     surface.focus({ preventScroll: true });
     surface.setPointerCapture(event.pointerId);
-    gesture.current = { mode, id: event.pointerId, x: event.clientX, y: event.clientY,
-      left: surface.scrollLeft, top: surface.scrollTop, block };
+    gesture.current = { mode, id: event.pointerId, x: event.clientX, y: event.clientY, view: readView(), block };
     if (block) select(block.id);
     setDragging(mode);
+  }
+  function dragBlock(start, x, y) {
+    const current = readView();
+    const point = moveNode(start.block, (x - start.x + current.left - start.view.left) / current.zoom,
+      (y - start.y + current.top - start.view.top) / current.zoom);
+    start.moved = point;
+    setMoving({ ...point, id: start.block.id });
+  }
+  function scrollWhileDragging() {
+    autoScrollFrame.current = 0;
+    const start = gesture.current;
+    if (!start?.moved) return;
+    const { x, y } = start.pointer;
+    const bounds = viewport.current.getBoundingClientRect();
+    const dx = edgeSpeed(x, bounds.left, bounds.right), dy = edgeSpeed(y, bounds.top, bounds.bottom);
+    if (!dx && !dy) return;
+    const current = readView();
+    moveView({ ...current, left: current.left + dx, top: current.top + dy });
+    dragBlock(start, x, y);
+    autoScrollFrame.current = requestAnimationFrame(scrollWhileDragging);
   }
   function travel(event) {
     const start = gesture.current;
     if (start?.id !== event.pointerId) return;
-    const surface = event.currentTarget;
     const dx = event.clientX - start.x, dy = event.clientY - start.y;
     if (start.mode === 'pan') {
-      surface.scrollTo(start.left - dx, start.top - dy);
+      moveView({ ...start.view, left: start.view.left - dx, top: start.view.top - dy });
     } else if (start.moved || Math.hypot(dx, dy) >= 4) {
-      const point = moveNode(start.block, (dx + surface.scrollLeft - start.left) / zoom,
-        (dy + surface.scrollTop - start.top) / zoom);
-      start.moved = point;
-      setMoving({ ...point, id: start.block.id });
+      start.pointer = { x: event.clientX, y: event.clientY };
+      dragBlock(start, start.pointer.x, start.pointer.y);
+      if (!autoScrollFrame.current) autoScrollFrame.current = requestAnimationFrame(scrollWhileDragging);
     }
   }
   function finish(event, save) {
     const start = gesture.current;
     if (start?.id !== event.pointerId) return;
     gesture.current = null;
+    cancelAnimationFrame(autoScrollFrame.current);
+    autoScrollFrame.current = 0;
     setDragging(null);
     setMoving(null);
     if (save && start.moved) {
@@ -282,12 +296,13 @@ export default function FlowCanvas({
     const view = viewport.current;
     const scale = clampZoom(Math.min(1, (view.clientWidth - 28) / Math.max(1, bounds.right - bounds.left),
       (view.clientHeight - controls.current.offsetHeight - 28) / Math.max(1, bounds.bottom - bounds.top)));
-    applyCamera({ zoom: scale, left: bounds.left * scale - 14, top: bounds.top * scale - 14 });
+    moveView({ zoom: scale, left: bounds.left * scale - 14, top: bounds.top * scale - 14 });
   }
   function addBlock() {
     const view = viewport.current;
-    const position = moveNode({ x: 0, y: 0 }, (view.scrollLeft + view.clientWidth / 2) / zoom - nodeWidth / 2,
-      (view.scrollTop + view.clientHeight / 2) / zoom - 60);
+    const current = readView();
+    const position = { x: (current.left + view.clientWidth / 2) / current.zoom - nodeWidth / 2,
+      y: (current.top + view.clientHeight / 2) / current.zoom - 60 };
     add(availableBlockPosition(blocks, position, 97));
   }
 
@@ -322,13 +337,13 @@ export default function FlowCanvas({
         <div className="flow-viewport" hidden={mode === 'list'}>
           <div className={['canvas-scroll', hand && 'pan-enabled', dragging && 'is-dragging'].filter(Boolean).join(' ')}
             ref={viewport} tabIndex={0} role="region" aria-label={t("Полотно конструктора")}
-            onPointerDownCapture={startGesture} onPointerMove={travel}
+            onPointerMove={travel}
             onPointerUp={event => { travel(event); finish(event, true); }}
             onPointerCancel={event => finish(event, false)} onLostPointerCapture={event => finish(event, false)}
             onContextMenu={event => event.preventDefault()}
             onClickCapture={event => { if (event.detail && (hand || event.ctrlKey)) event.stopPropagation(); }}>
-            <div className="canvas-spacer" style={{ width: width * zoom, height: height * zoom }}>
-              <div className="canvas" style={{ ...nodeDimensions, width, height, transform: 'scale(' + zoom + ')' }}>
+            <div className="canvas-spacer" ref={spacer} onPointerDownCapture={startGesture}>
+              <div className="canvas" style={nodeDimensions}>
                 <Connections links={links} paths={paths} selected={selected} activeLink={activeLink} />
                 {visible.map(block => <Node key={block.id} block={block} point={positions.get(block.id)} selected={selected === block.id} incoming={incoming.get(block.id)}
                   positions={positions} select={() => select(block.id)} edit={() => edit(block.id)} jump={jump} move={move}
