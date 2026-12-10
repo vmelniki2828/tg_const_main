@@ -7,7 +7,7 @@ const maxStaleMs = 24 * 60 * 60 * 1000;
 const referenceKey = ({ chatId, linkId }) => chatId + ':' + linkId;
 const routeIdentity = route => JSON.stringify([route.blockId, route.buttonId, route.chatId, route.linkId]);
 
-function createStudioReferralLinks({ Bot, database, approver, now = Date.now,
+function createStudioReferralLinks({ Bot, database, getApprover, now = Date.now,
   publicUrl = process.env.BRANDBOT_PUBLIC_URL || 'https://brandbot.titanteam.org' }) {
   const origin = new URL(publicUrl);
   const local = origin.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(origin.hostname);
@@ -16,10 +16,11 @@ function createStudioReferralLinks({ Bot, database, approver, now = Date.now,
   }
   const urls = () => database().collection('studioReferralUrls');
   const module = import('../demo/src/referral-url.js');
-  const inFlight = new Map();
-  const allowed = binding => approver.allows(binding.chatId);
+  const requests = new WeakMap();
 
-  async function fetchReference(binding) {
+  async function fetchReference(binding, approver) {
+    if (!requests.has(approver)) requests.set(approver, new Map());
+    const inFlight = requests.get(approver);
     const id = referenceKey(binding);
     if (inFlight.has(id)) return inFlight.get(id);
     const pending = (async () => {
@@ -41,8 +42,10 @@ function createStudioReferralLinks({ Bot, database, approver, now = Date.now,
     finally { inFlight.delete(id); }
   }
 
-  async function reference(binding) {
-    if (!allowed(binding)) throw studioError(403, 'Цей канал ApproverBot недоступний.');
+  async function reference(binding, approver = undefined) {
+    approver ??= await getApprover();
+    if (!approver) throw studioError(409, 'Підключення до ApproverBot ще не налаштовано.');
+    if (!approver.allows(binding.chatId)) throw studioError(403, 'Цей канал ApproverBot недоступний.');
     if (typeof binding.linkId !== 'string' || !referralIdPattern.test(binding.linkId)) {
       throw studioError(400, 'Некоректний ID посилання.');
     }
@@ -50,7 +53,7 @@ function createStudioReferralLinks({ Bot, database, approver, now = Date.now,
     let item;
     if (cached && now() - cached.checkedAt.getTime() < refreshMs) item = cached;
     else {
-      try { item = await fetchReference(binding); }
+      try { item = await fetchReference(binding, approver); }
       catch (error) {
         if (!cached?.url || now() - cached.checkedAt.getTime() >= maxStaleMs || [403, 404].includes(error.status)) throw error;
         item = cached;
@@ -65,6 +68,7 @@ function createStudioReferralLinks({ Bot, database, approver, now = Date.now,
     const old = new Map(previous.map(route => [routeIdentity(route), route.key]));
     const references = new Map();
     const routes = [], used = new Set();
+    let approver;
     for (const block of blocks) {
       for (const button of block.buttons) {
         if (!button.referral || button.action !== 'url') continue;
@@ -73,7 +77,11 @@ function createStudioReferralLinks({ Bot, database, approver, now = Date.now,
         const ref = referenceKey(route);
         let selected;
         try {
-          if (!references.has(ref)) references.set(ref, await reference(route));
+          if (!references.has(ref)) {
+            approver ??= await getApprover();
+            if (!approver) throw studioError(409, 'Підключення до ApproverBot ще не налаштовано.');
+            references.set(ref, await reference(route, approver));
+          }
           selected = references.get(ref);
         } catch (error) {
           throw studioError(error.status || 503, error.status ? error.message : 'Не вдалося перевірити посилання ApproverBot.', block.id);
@@ -102,7 +110,7 @@ function createStudioReferralLinks({ Bot, database, approver, now = Date.now,
       const doc = await Bot.findOne({ id: botId, isActive: true, 'editorState.studio.referralRoutes.key': key })
         .select('editorState.studio.referralRoutes').lean();
       const route = doc?.editorState?.studio?.referralRoutes?.find(item => item.key === key);
-      if (!route || !allowed(route)) return res.sendStatus(404);
+      if (!route) return res.sendStatus(404);
       const cached = await urls().findOne({ _id: referenceKey(route) });
       if (!cached?.url || now() - cached.checkedAt.getTime() >= maxStaleMs) return res.sendStatus(503);
       const { buildReferralUrl } = await module;
@@ -113,7 +121,7 @@ function createStudioReferralLinks({ Bot, database, approver, now = Date.now,
     }
   }
 
-  async function sync(signal) {
+  async function sync(approver, signal) {
     const bots = Bot.find({ isActive: true, 'editorState.studio.referralRoutes.0': { $exists: true } })
       .select('editorState.studio.referralRoutes').lean().cursor();
     const visited = new Set();
@@ -121,14 +129,17 @@ function createStudioReferralLinks({ Bot, database, approver, now = Date.now,
       for (const route of bot.editorState.studio.referralRoutes) {
         if (signal.aborted) return;
         const key = referenceKey(route);
-        if (visited.has(key) || !allowed(route)) continue;
+        if (visited.has(key) || !approver.allows(route.chatId)) continue;
         visited.add(key);
         const cached = await urls().findOne({ _id: key }, { projection: { checkedAt: 1 } });
         if (cached && now() - cached.checkedAt.getTime() < refreshMs) continue;
-        try { await fetchReference(route); } catch (error) {
+        if (signal.aborted || await getApprover() !== approver) return;
+        try { await fetchReference(route, approver); } catch (error) {
+          if (signal.aborted) return;
           if (error.status === 429) {
             await delay(60_000, undefined, { signal });
-            try { await fetchReference(route); } catch (retry) {
+            if (await getApprover() !== approver) return;
+            try { await fetchReference(route, approver); } catch (retry) {
               if (retry.status === 429) return;
               if (![403, 404].includes(retry.status)) console.warn('Studio referral refresh failed:', retry.name);
             }
@@ -141,11 +152,14 @@ function createStudioReferralLinks({ Bot, database, approver, now = Date.now,
 
   function start() {
     const controller = new AbortController();
-    if (!approver.configured) return () => controller.abort();
     let timer;
     const run = async () => {
       const began = now();
-      try { await sync(controller.signal); }
+      try {
+        const approver = await getApprover();
+        if (!approver || controller.signal.aborted) return;
+        await sync(approver, controller.signal);
+      }
       catch (error) { if (!controller.signal.aborted) console.warn('Studio referral sync failed:', error.name); }
       if (!controller.signal.aborted) timer = setTimeout(run, Math.max(1000, refreshMs - (now() - began))).unref();
     };
@@ -153,7 +167,7 @@ function createStudioReferralLinks({ Bot, database, approver, now = Date.now,
     return () => { controller.abort(); clearTimeout(timer); };
   }
 
-  return { approver, prepare, redirect, reference, start };
+  return { getApprover, prepare, redirect, reference, start };
 }
 
 module.exports = { createStudioReferralLinks };

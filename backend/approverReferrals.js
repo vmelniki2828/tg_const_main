@@ -13,13 +13,13 @@ function readChannels(raw) {
 }
 
 function createApproverReferrals({ endpoint = process.env.APPROVER_MCP_URL || defaultEndpoint,
-  key = process.env.APPROVER_MCP_KEY, channels = readChannels(process.env.APPROVER_MCP_CHANNELS),
-  fetcher = fetch } = {}) {
+  key, channels = new Map(), fetcher = fetch } = {}) {
   const url = new URL(endpoint);
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
     throw new Error('APPROVER_MCP_URL must be an HTTPS endpoint');
   }
   const configured = Boolean(key && channels.size);
+  const lifetime = new AbortController();
   let protocol = '2025-03-26';
   let sessionId;
   let initialization;
@@ -27,12 +27,15 @@ function createApproverReferrals({ endpoint = process.env.APPROVER_MCP_URL || de
   let id = 0;
 
   async function rpc(method, params, notification = false) {
+    lifetime.signal.throwIfAborted();
     const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream',
       authorization: 'Bearer ' + key, 'mcp-protocol-version': protocol };
     if (sessionId) headers['mcp-session-id'] = sessionId;
     const requestId = notification ? undefined : ++id;
-    const response = await fetcher(url, { method: 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(8000),
+    const response = await fetcher(url, { method: 'POST', headers, redirect: 'error',
+      signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)]),
       body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }) });
+    if ([401, 403].includes(response.status)) throw studioError(422, 'ApproverBot відхилив Bearer-ключ.');
     if (!response.ok) throw studioError(response.status === 429 ? 429 : 503, 'ApproverBot тимчасово недоступний. Спробуйте ще раз.');
     if (method === 'initialize') sessionId = response.headers.get('mcp-session-id');
     if (notification) return undefined;
@@ -44,7 +47,7 @@ function createApproverReferrals({ endpoint = process.env.APPROVER_MCP_URL || de
   }
 
   function ready() {
-    if (!configured) throw studioError(409, 'Підключення до ApproverBot ще не налаштовано.');
+    if (!key) throw studioError(409, 'Підключення до ApproverBot ще не налаштовано.');
     initialization ??= (async () => {
       const result = await rpc('initialize', { protocolVersion: protocol, capabilities: {},
         clientInfo: { name: 'Brandbot', version: '1.0.0' } });
@@ -77,11 +80,10 @@ function createApproverReferrals({ endpoint = process.env.APPROVER_MCP_URL || de
     if (!channels.has(chatId)) throw studioError(403, 'Цей канал ApproverBot недоступний.');
   }
 
-  async function supportsSearch() {
+  function tools() {
     discovery ??= (async () => {
       await ready();
-      const result = await rpc('tools/list', {});
-      return Boolean(result.tools?.find(tool => tool.name === 'referral_links_list')?.inputSchema?.properties?.q);
+      return (await rpc('tools/list', {})).tools ?? [];
     })().catch(error => { discovery = undefined; throw error; });
     return discovery;
   }
@@ -99,13 +101,34 @@ function createApproverReferrals({ endpoint = process.env.APPROVER_MCP_URL || de
     configured,
     channels: [...channels].map(([id, name]) => ({ id, name })),
     allows: chatId => channels.has(chatId),
+    close: () => lifetime.abort(),
+    async check() {
+      const names = new Set((await tools()).map(tool => tool.name));
+      if (!names.has('referral_links_list') || !names.has('referral_link_get')) {
+        throw studioError(422, 'Ключу потрібні права referral_links_list і referral_link_get.');
+      }
+      if (!names.has('mcp_capabilities_get')) {
+        if (!channels.size) throw studioError(422, 'Вкажіть ID каналів або надайте ключу право mcp_capabilities_get.');
+        for (const chatId of channels.keys()) await call('referral_links_list', { chat_id: chatId, limit: 1 });
+        return channels;
+      }
+      const result = await call('mcp_capabilities_get', {});
+      const granted = new Set(Array.isArray(result.channels) ? result.channels.filter(id =>
+        typeof id === 'string' && referralChannelPattern.test(id)) : []);
+      if (!granted.size) throw studioError(422, 'У ключа ApproverBot немає доступних каналів.');
+      if (!channels.size) return new Map([...granted].map(id => [id, id]));
+      if ([...channels.keys()].some(id => !granted.has(id))) {
+        throw studioError(422, 'Ключ ApproverBot не має доступу до одного або кількох указаних каналів.');
+      }
+      return channels;
+    },
     async search(chatId, query, cursor) {
       requireChannel(chatId);
       if (typeof query !== 'string' || query.length > 200
         || (cursor !== undefined && (typeof cursor !== 'string' || !referralIdPattern.test(cursor)))) {
         throw studioError(400, 'Некоректні параметри пошуку.');
       }
-      const exactSearch = !query || await supportsSearch();
+      const exactSearch = !query || Boolean((await tools()).find(tool => tool.name === 'referral_links_list')?.inputSchema?.properties?.q);
       const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
       let nextCursor = cursor;
       for (let page = 0; page < 3; page++) {
@@ -129,4 +152,4 @@ function createApproverReferrals({ endpoint = process.env.APPROVER_MCP_URL || de
   };
 }
 
-module.exports = { createApproverReferrals };
+module.exports = { createApproverReferrals, readChannels };

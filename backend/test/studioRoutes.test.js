@@ -15,6 +15,7 @@ const { hashPassword } = require('../adminPasswords');
 const { createAdminAuth } = require('../adminAuth');
 const { createStudioRouter } = require('../studioRoutes');
 const { createApproverReferrals } = require('../approverReferrals');
+const { createApproverSettings, createApproverSettingsRouter } = require('../approverSettings');
 const { createStudioReferralLinks } = require('../studioReferralLinks');
 const { createStudioRuntime } = require('../telegramScenario');
 const { createStudioResults } = require('../studioResults');
@@ -27,24 +28,42 @@ const origin = 'http://localhost:3000';
 const password = 'studio-local-test-password';
 const fakeToken = 'local-only-studio-token';
 const botPath = '/api/studio/bots/bot';
+const approverSettingsPath = '/api/integrations/approver';
 const filename = 'media-10000-1.png';
 const restarts = [];
 let previewsRendered = 0;
 let mongo, server, uploadsDir, base;
-let referrals, referralUrl, referralNow;
+let referrals, referralUrl, referralNow, approverSettings;
 const referralRequests = [];
+const approverRequests = [];
 const referralChannel = '-100123';
+const approverKey = 'local-approver-test-key';
+const nextApproverKey = 'local-approver-rotated-key';
+const secret = 'studio-test-only-session-secret-long-enough';
+const approverOptions = {
+  database: () => mongoose.connection.db, secret, defaultChannels: new Map(),
+  createClient: options => createApproverReferrals({
+    ...options, endpoint: 'https://approver.example.test/mcp/technical/', fetcher: mockApprover,
+  }),
+};
 
 async function mockApprover(endpoint, request) {
   assert.equal(endpoint.hostname, 'approver.example.test');
-  assert.equal(request.headers.authorization, 'Bearer local-approver-test-key');
+  const authorization = request.headers.authorization;
+  approverRequests.push(authorization);
+  if (![approverKey, nextApproverKey].some(key => authorization === 'Bearer ' + key)) {
+    return new Response(null, { status: 401 });
+  }
   const rpc = JSON.parse(request.body);
   if (rpc.method === 'notifications/initialized') return new Response(null, { status: 202 });
   let result;
   if (rpc.method === 'initialize') result = { protocolVersion: '2025-03-26' };
-  else if (rpc.method === 'tools/list') result = { tools: [{
-    name: 'referral_links_list', inputSchema: { properties: { q: { type: 'string' } } },
-  }] };
+  else if (rpc.method === 'tools/list') result = { tools: [
+    { name: 'referral_links_list', inputSchema: { properties: { q: { type: 'string' } } } },
+    { name: 'referral_link_get' },
+    ...(authorization === 'Bearer ' + approverKey ? [{ name: 'mcp_capabilities_get' }] : []),
+  ] };
+  else if (rpc.params.name === 'mcp_capabilities_get') result = { structuredContent: { channels: [referralChannel] } };
   else {
     assert.equal(rpc.params.arguments.chat_id, referralChannel);
     referralRequests.push(rpc.params);
@@ -74,16 +93,18 @@ before(async () => {
   await PromoCode.collection.createIndex({ code: 1 }, { unique: true });
   await AdminAccount.create({ login: 'operator', name: 'Operator', role: 'admin',
     passwordHash: await hashPassword(password) });
+  await AdminAccount.create({ login: 'owner', name: 'Owner', role: 'superadmin',
+    passwordHash: await hashPassword(password) });
   uploadsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'brandbot-studio-'));
   await fs.writeFile(path.join(uploadsDir, filename), 'a');
   const app = express();
-  const approver = createApproverReferrals({ endpoint: 'https://approver.example.test/mcp/technical/',
-    key: 'local-approver-test-key', channels: new Map([[referralChannel, 'Test brand']]), fetcher: mockApprover });
-  referrals = createStudioReferralLinks({ Bot, database: () => mongoose.connection.db, approver,
+  approverSettings = createApproverSettings(approverOptions);
+  referrals = createStudioReferralLinks({ Bot, database: approverOptions.database, getApprover: approverSettings.getClient,
     publicUrl: 'https://brandbot.example.test', now: () => referralNow });
   app.get('/api/referrals/r/:botId/:key', referrals.redirect);
-  createAdminAuth({ AdminAccount, store: new session.MemoryStore(), secret: 'studio-test-only-session-secret-long-enough',
+  createAdminAuth({ AdminAccount, store: new session.MemoryStore(), secret,
     allowedOrigins: [origin], secureCookies: false }).install(app);
+  app.use(approverSettingsPath, createApproverSettingsRouter(approverSettings, () => {}));
   app.use(express.json());
   app.get('/api/studio/media/preview/:file', createStudioPreviews(uploadsDir, async () => {
     previewsRendered++;
@@ -111,6 +132,8 @@ after(async () => {
 beforeEach(async () => {
   restarts.length = 0;
   referralRequests.length = 0;
+  approverRequests.length = 0;
+  await approverSettings.remove();
   referralNow = Date.now();
   referralUrl = 'https://campaign.example.test/go?ref=original&sig=a%20b#offer';
   await Promise.all([Bot.deleteMany({}), QuizStats.deleteMany({})]);
@@ -129,13 +152,58 @@ async function request(path, { auth, method = 'GET', body } = {}) {
   return { status: res.status, data: await res.json(), cookie: res.headers.get('set-cookie')?.split(';')[0] };
 }
 
-async function login() {
-  const result = await request('/api/auth/login', { method: 'POST', body: { login: 'operator', password } });
+async function login(account = 'operator') {
+  const result = await request('/api/auth/login', { method: 'POST', body: { login: account, password } });
   assert.equal(result.status, 200);
   return { cookie: result.cookie, csrf: result.data.csrfToken };
 }
 
+test('only a superadmin can configure the encrypted ApproverBot key, which can be rotated and removed', async () => {
+  const operator = await login();
+  const auth = await login('owner');
+  const search = () => request('/api/studio/referrals/search', { auth: operator, method: 'POST',
+    body: { chatId: referralChannel, q: 'Weekly' } });
+  const configure = body => request(approverSettingsPath, { auth, method: 'POST', body });
+  assert.equal((await request(approverSettingsPath)).status, 401);
+  assert.equal((await request(approverSettingsPath, { auth: operator, method: 'POST', body: { key: approverKey } })).status, 403);
+  assert.equal((await request(approverSettingsPath, { auth: operator, method: 'DELETE' })).status, 403);
+  assert.equal((await request(approverSettingsPath, { auth: { ...auth, csrf: 'invalid' }, method: 'POST', body: { key: approverKey } })).status, 403);
+  assert.equal((await request(approverSettingsPath, { auth })).data.hasKey, false);
+  assert.equal((await request('/api/studio/referrals/channels', { auth: operator })).data.configured, false);
+  const stop = referrals.start();
+  try {
+    assert.equal((await search()).status, 409);
+    assert.equal((await request('/api/studio/referrals/reference?chatId=' + referralChannel + '&linkId=42', { auth })).status, 409);
+    assert.deepEqual(approverRequests, []);
+  } finally { stop(); }
+
+  const saved = await configure({ key: 'Bearer ' + approverKey });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  assert.deepEqual(saved.data, { hasKey: true, channelCount: 1, channelIds: '' });
+  assert.deepEqual((await request(approverSettingsPath, { auth })).data, saved.data);
+  const stored = await mongoose.connection.db.collection('integrationSettings').findOne({ _id: 'approver' });
+  assert.ok(stored.encryptedKey);
+  assert.ok(!JSON.stringify(stored).includes(approverKey));
+  const reloaded = createApproverSettings(approverOptions);
+  const reloadedClient = await reloaded.getClient();
+  assert.equal((await reloadedClient.get(referralChannel, '42')).url, referralUrl);
+  reloadedClient.close();
+
+  assert.equal((await configure({ key: 'rejected-key' })).status, 422);
+  assert.equal((await configure({ key: nextApproverKey })).status, 422);
+  assert.equal((await search()).status, 200);
+  assert.equal(approverRequests.at(-1), 'Bearer ' + approverKey);
+  assert.equal((await configure({ key: nextApproverKey, channelIds: referralChannel })).status, 200);
+  assert.equal((await search()).status, 200);
+  assert.equal(approverRequests.at(-1), 'Bearer ' + nextApproverKey);
+  assert.equal((await request(approverSettingsPath, { auth, method: 'DELETE' })).data.hasKey, false);
+  const lastCall = approverRequests.length;
+  assert.equal((await search()).status, 409);
+  assert.equal(approverRequests.length, lastCall);
+});
+
 test('ApproverBot lookup, publish and sync keep the same URL button target without restarting the bot', async () => {
+  await approverSettings.save({ key: approverKey });
   const searchPath = '/api/studio/referrals/search';
   const body = { chatId: referralChannel, q: 'Weekly' };
   assert.equal((await request(searchPath, { method: 'POST', body })).status, 401);

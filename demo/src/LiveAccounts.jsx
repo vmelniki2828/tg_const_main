@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useId, useState } from 'react';
 import { KeyRound, LogOut, Plus } from 'lucide-react';
 import LanguageSelect from './LanguageSelect';
 import { Button, Brand, DataTable, Field, Modal, PageHeader, PanelHeader, Status } from './ui';
@@ -8,15 +8,15 @@ import { useLiveResource } from './live-resource.js';
 
 const roleLabel = role => t(role === 'superadmin' ? 'Суперадмін' : 'Адміністратор');
 
-export function LiveForm({ submit, children, className }) {
+export function LiveForm({ submit, children, ...props }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  return <form className={className} aria-busy={pending} onSubmit={async event => {
+  return <form {...props} aria-busy={pending} onSubmit={async event => {
     event.preventDefault();
     if (pending) return;
     setPending(true);
     setError('');
-    try { await submit(new FormData(event.currentTarget)); }
+    try { await submit(new FormData(event.currentTarget, event.nativeEvent.submitter)); }
     catch (failure) { setError(failure.message); }
     finally { setPending(false); }
   }}>
@@ -62,6 +62,47 @@ export function ResourceState({ resource, label = 'Завантаження…' 
     : <p role="status">{t(label)}</p>;
 }
 
+const approverPath = '/integrations/approver';
+
+function ApproverSettings() {
+  const heading = useId();
+  const [notice, setNotice] = useState('');
+  const load = useCallback(signal => studioApi.request(approverPath, { signal }), []);
+  const resource = useLiveResource(load);
+  const settings = resource.data;
+  return <section className="panel">
+    <PanelHeader title="ApproverBot" titleId={heading} />
+    <div className="panel-inset">
+      <div role="status">{notice && t(notice)}</div>
+      {!settings ? <ResourceState resource={resource} /> : <LiveForm className="stack tight" method="post"
+        action={'/api' + approverPath} aria-labelledby={heading} submit={async fields => {
+          setNotice('');
+          const removing = fields.get('intent') === 'remove';
+          await studioApi.request(approverPath, removing ? { method: 'DELETE' } : { method: 'POST',
+            json: { key: fields.get('key'), channelIds: fields.get('channelIds') } });
+          resource.reload();
+          setNotice(removing ? 'Ключ ApproverBot видалено' : 'Ключ ApproverBot збережено');
+        }}>{pending => <>
+          <p className="form-message">{t(settings.hasKey
+            ? 'Ключ збережено · Каналів: {count}' : 'Інтеграцію вимкнено', { count: settings.channelCount })}</p>
+          <Field label={t('Bearer-ключ ApproverBot')} help={t('Вставте ключ із префіксом Bearer або без нього.')}>
+            <input type="password" name="key" maxLength={4103} autoComplete="off" autoCorrect="off"
+              autoCapitalize="none" spellCheck={false} required disabled={pending} />
+          </Field>
+          <Field label={t('ID каналів (необов’язково)')} help={t('Вкажіть по одному ID на рядок або залиште поле порожнім для автоматичного вибору.')}>
+            <textarea name="channelIds" rows={2} maxLength={4000} spellCheck={false} disabled={pending} defaultValue={settings.channelIds} />
+          </Field>
+          <div className="row-actions">
+            <Button type="submit" variant="primary" disabled={pending}>{t(settings.hasKey ? 'Замінити ключ' : 'Зберегти ключ')}</Button>
+            {settings.hasKey && <Button type="submit" name="intent" value="remove" formNoValidate disabled={pending}>
+              {t('Видалити ключ')}
+            </Button>}
+          </div>
+        </>}</LiveForm>}
+    </div>
+  </section>;
+}
+
 export function LiveSettings({ actor, notify }) {
   const [password, setPassword] = useState(false);
   return <>
@@ -75,6 +116,7 @@ export function LiveSettings({ actor, notify }) {
         {pending => <Button icon={LogOut} type="submit" disabled={pending}>{t('Вийти')}</Button>}
       </LiveForm></div>
     </section>
+    {actor.role === 'superadmin' && <ApproverSettings />}
     {password && <Modal title={t('Змінити пароль')} close={() => setPassword(false)}>
       <div className="dialog-content"><PasswordForm done={() => { setPassword(false); notify('Пароль змінено'); }} /></div>
     </Modal>}

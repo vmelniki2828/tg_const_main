@@ -38,9 +38,9 @@ export function PageHeader({ title, description, children }) {
   </div>;
 }
 
-export function PanelHeader({ title, detail, children }) {
+export function PanelHeader({ title, titleId, detail, children }) {
   return <div className="panel-heading">
-    <div><h2>{title}</h2>{detail && <p>{detail}</p>}</div>{children}
+    <div><h2 id={titleId}>{title}</h2>{detail && <p>{detail}</p>}</div>{children}
   </div>;
 }
 

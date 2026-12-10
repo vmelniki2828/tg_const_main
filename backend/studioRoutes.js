@@ -80,15 +80,16 @@ function createStudioRouter({ Bot, reloadBot, uploadsDir, referrals }) {
     });
   }
 
-  router.get('/referrals/channels', (req, res) => {
-    const approver = referrals?.approver;
+  router.get('/referrals/channels', route(async (req, res) => {
+    const approver = await referrals?.getApprover();
     res.json({ configured: Boolean(approver?.configured), channels: approver?.configured ? approver.channels : [] });
-  });
+  }));
 
   router.post('/referrals/search', route(async (req, res) => {
-    if (!referrals?.approver.configured) throw studioError(409, 'Підключення до ApproverBot ще не налаштовано.');
+    const approver = await referrals?.getApprover();
+    if (!approver?.configured) throw studioError(409, 'Підключення до ApproverBot ще не налаштовано.');
     const { chatId, q = '', cursor } = req.body ?? {};
-    res.json(await referrals.approver.search(chatId, q, cursor));
+    res.json(await approver.search(chatId, q, cursor));
   }));
 
   router.get('/referrals/reference', route(async (req, res) => {
