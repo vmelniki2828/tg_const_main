@@ -71,19 +71,32 @@ test('layout groups real branches, preserves links and keeps disconnected blocks
   }
 });
 
-test('wide steps stay in a single column with room for cards of different heights', () => {
-  const leaves = Array.from({ length: 20 }, (_, index) => ({
-    id: 'leaf-' + index, type: 'message', x: 900 + index * 300, y: 100 + index * 300, buttons: [],
+test('wide steps spread horizontally without mixing steps or overlapping cards', () => {
+  const items = Array.from({ length: 20 }, (_, index) => ({
+    id: 'item-' + index, type: 'message', x: 336, y: 28 + index * 160,
+    buttons: index % 2 ? [{ target: 'finish' }] : [],
     assets: index % 2 ? [{ name: 'photo.jpg' }] : [],
   }));
-  const block = { id: 'start', type: 'start', x: 60, y: 60, buttons: leaves.map(leaf => ({ id: leaf.id, target: leaf.id })) };
-  const blocks = [block, ...leaves];
+  const start = { id: 'start', type: 'start', x: 60, y: 60, buttons: items.map(item => ({ target: item.id })) };
+  const finish = { id: 'finish', type: 'message', x: 612, y: 28, buttons: [{ target: 'start' }] };
+  const blocks = [start, ...items, finish];
   const positions = suggestCompactLayout(blocks);
   assert.ok(positions);
   const compact = blocks.map(block => ({ ...block, ...positions.get(block.id) }));
-  assert.equal(new Set(compact.slice(1).map(leaf => leaf.x)).size, 1);
-  for (let index = 2; index < compact.length; index++) {
-    assert.ok(compact[index].y > compact[index - 1].y + flowNodeHeight(compact[index - 1]));
+  const placedItems = compact.slice(1, -1);
+  const { left, right, top, bottom } = flowBounds(placedItems);
+  const old = flowBounds(items);
+  assert.ok(positions.get('start').x + nodeWidth < left);
+  assert.ok(right < positions.get('finish').x);
+  assert.ok(bottom - top < (old.bottom - old.top) / 2);
+  const terminal = flowBounds(placedItems.filter(item => !item.buttons.length));
+  const continuing = flowBounds(placedItems.filter(item => item.buttons.length));
+  assert.ok(terminal.right < continuing.left);
+  for (const [index, current] of compact.entries()) {
+    for (const next of compact.slice(index + 1)) {
+      assert.ok(Math.abs(next.x - current.x) >= nodeWidth
+        || next.y >= current.y + flowNodeHeight(current) || current.y >= next.y + flowNodeHeight(next));
+    }
   }
   assert.equal(suggestCompactLayout(compact), null);
   assert.equal(blocks[0].x, 60);
