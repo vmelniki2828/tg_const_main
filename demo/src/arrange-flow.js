@@ -3,10 +3,13 @@ import { connectedGroups, flowLinks, transitionTarget } from './flow-links.js';
 
 const gutter = 28;
 const rowGap = 18;
-const branchGap = 56;
+const branchGap = 36;
 const groupGap = 56;
 const shelfWidth = 1900;
 const stride = nodeWidth + waterfallColumnGap;
+const terminalStackLimit = 4;
+const wrappedStackSize = 3;
+const terminalStackOffset = 80;
 
 function takeForest(entries, remaining, outgoing) {
   const node = (block, depth) => ({
@@ -17,7 +20,9 @@ function takeForest(entries, remaining, outgoing) {
   // Breadth-first discovery picks the earliest parent and preserves button order within a branch.
   for (const parent of nodes) {
     parent.children = outgoing.get(parent.block.id).filter(block => remaining.delete(block.id))
-      .map(block => node(block, parent.depth + 1));
+      .map((block, index, siblings) => ({
+        ...node(block, parent.depth + 1), parent, anchor: siblings.length > 1 ? 1 - index / (siblings.length - 1) : .5,
+      }));
     nodes.push(...parent.children);
   }
   return { roots, nodes };
@@ -51,84 +56,98 @@ function groupScenarios(blocks) {
 }
 
 const stackHeight = children => children.reduce((sum, child) => sum + child.height + rowGap, -rowGap);
-const terminalStack = node => node.depth > 0 && node.children.length > 0 && node.children.every(child => child.terminal);
 
-function measureColumn(parents) {
-  let minimum = 0;
-  const stacks = parents.map(parent => {
-    const height = stackHeight(parent.children);
-    const stack = { parent, minimum, height };
-    minimum += height + branchGap;
-    return stack;
-  });
-  return { stacks, height: minimum - branchGap };
+function terminalColumns(node) {
+  const { children } = node;
+  if (node.depth === 0 || children.length <= terminalStackLimit || !children.every(child => child.terminal)) return null;
+  const count = Math.ceil(children.length / wrappedStackSize);
+  return Array.from({ length: count }, (_, index) => children.slice(
+    Math.ceil(index * children.length / count), Math.ceil((index + 1) * children.length / count)));
 }
 
-function stackChildren(column, height) {
-  // Fit the stacks near their parents while preserving their order and the gaps between them.
-  const { stacks } = column;
-  const runs = [];
-  const average = ({ first, last, total }) => total / (last - first + 1);
-  for (const [index, stack] of stacks.entries()) {
-    const parentCenter = stack.parent.center ?? height / 2;
-    let run = { first: index, last: index, total: parentCenter - stack.height / 2 - stack.minimum };
-    while (runs.length && average(runs.at(-1)) > average(run)) {
-      const previous = runs.pop();
-      run = { first: previous.first, last: index, total: previous.total + run.total };
+function packTerminalColumns(columns, contours) {
+  let top = Infinity, bottom = -Infinity;
+  for (const [index, column] of columns.entries()) {
+    let y = -stackHeight(column) / 2 + Math.min(index, 2) * terminalStackOffset;
+    top = Math.min(top, y);
+    for (const child of column) {
+      child.step = index + 1;
+      child.offset = y + child.height / 2;
+      y += child.height + rowGap;
+      contours.delete(child);
     }
-    runs.push(run);
+    bottom = Math.max(bottom, y - rowGap);
   }
+  // Reserve the whole fan-out corridor for this parent, even where a stack has fewer cards.
+  return columns.map(() => ({ top, bottom }));
+}
 
-  for (const run of runs) {
-    const offset = Math.max(0, Math.min(height - column.height, average(run)));
-    for (let index = run.first; index <= run.last; index++) {
-      const { parent, minimum } = stacks[index];
-      let top = minimum + offset;
-      for (const child of parent.children) {
-        child.center = top + child.height / 2;
-        top += child.height + rowGap;
-      }
+function packSiblings(siblings, contours, anchor = .5) {
+  if (siblings.length === 1) {
+    const contour = contours.get(siblings[0]);
+    contours.delete(siblings[0]);
+    return contour;
+  }
+  const occupied = [];
+  for (const node of siblings) {
+    const contour = contours.get(node);
+    contours.delete(node);
+    // Compare whole branches at each column before assigning the next sibling's vertical offset.
+    for (let depth = 0; depth < Math.min(occupied.length, contour.length); depth++) {
+      const gap = depth ? branchGap : rowGap;
+      node.offset = Math.max(node.offset, occupied[depth].bottom + gap - contour.at(-1 - depth).top);
+    }
+    for (let depth = 0; depth < contour.length; depth++) {
+      const band = contour.at(-1 - depth);
+      const top = band.top + node.offset, bottom = band.bottom + node.offset;
+      const previous = occupied[depth];
+      occupied[depth] = previous
+        ? { top: Math.min(previous.top, top), bottom: Math.max(previous.bottom, bottom) }
+        : { top, bottom };
     }
   }
+  const origin = (siblings.at(-1)?.offset ?? 0) * anchor;
+  for (const node of siblings) node.offset -= origin;
+  return occupied.reverse().map(({ top, bottom }) => ({ top: top - origin, bottom: bottom - origin }));
+}
+
+function compactRootMenu(children, contour) {
+  if (children.length < 2) return;
+  const center = (children[0].offset + children.at(-1).offset) / 2;
+  let top = center - stackHeight(children) / 2;
+  for (const child of children) {
+    child.cardOffset = top + child.height / 2 - child.offset;
+    top += child.height + rowGap;
+  }
+  const near = contour.at(-1);
+  near.top = Math.min(near.top, center - stackHeight(children) / 2);
+  near.bottom = Math.max(near.bottom, top - rowGap);
 }
 
 function packScenario({ roots, nodes }) {
-  const parentsByColumn = [[{ children: roots }]];
-  const terminalParents = [];
-  for (const node of nodes) {
-    if (terminalStack(node)) terminalParents.push(node);
-    else if (node.children.length) (parentsByColumn[node.depth + 1] ??= []).push(node);
+  const contours = new Map();
+  // Store contours from furthest to nearest so a linear branch can reuse its child's array.
+  for (let index = nodes.length - 1; index >= 0; index--) {
+    const node = nodes[index];
+    node.step = 1;
+    node.offset = 0;
+    const columns = terminalColumns(node);
+    const contour = columns ? packTerminalColumns(columns, contours) : packSiblings(node.children, contours, node.anchor);
+    if (node.depth === 0) compactRootMenu(node.children, contour);
+    contour.push({ top: -node.height / 2, bottom: node.height / 2 });
+    contours.set(node, contour);
   }
-  const columns = parentsByColumn.map(measureColumn);
-  const height = Math.max(...columns.map(column => column.height));
-  for (const column of columns) stackChildren(column, height);
-
-  const occupied = new Map();
-  const placements = [];
-  let top = 0, bottom = height, width = 0;
-  function place(node, column, y) {
-    placements.push({ id: node.block.id, x: column * stride, y });
-    if (!occupied.has(column)) occupied.set(column, []);
-    occupied.get(column).push({ top: y, bottom: y + node.height });
+  packSiblings(roots, contours);
+  let top = Infinity, bottom = -Infinity, width = 0;
+  const placements = nodes.map(node => {
+    node.center = (node.parent?.center ?? 0) + node.offset;
+    node.x = node.parent ? node.parent.x + node.step * stride : 0;
+    const y = Math.round(node.center + (node.cardOffset ?? 0) - node.height / 2);
     top = Math.min(top, y);
     bottom = Math.max(bottom, y + node.height);
-    width = Math.max(width, column * stride + nodeWidth);
-  }
-  for (const node of nodes) {
-    if (node.center !== undefined) place(node, node.depth, Math.round(node.center - node.height / 2));
-  }
-  terminalParents.sort((a, b) => a.center - b.center);
-  for (const parent of terminalParents) {
-    const height = stackHeight(parent.children);
-    let y = Math.round(parent.center - height / 2);
-    let column = parent.depth + 1;
-    // Keep an ending menu level with its parent. Move the entire stack sideways if the lane is occupied.
-    while (occupied.get(column)?.some(band => band.top < y + height + branchGap && band.bottom + branchGap > y)) column++;
-    for (const child of parent.children) {
-      place(child, column, y);
-      y += child.height + rowGap;
-    }
-  }
+    width = Math.max(width, node.x + nodeWidth);
+    return { id: node.block.id, x: node.x, y };
+  });
   for (const card of placements) card.y -= top;
   return { placements, height: bottom - top, width };
 }
@@ -171,14 +190,26 @@ export function arrangeBlocks(blocks) {
   return placeScenarios(groupScenarios(blocks));
 }
 
-function branchesNeedLayout({ nodes }) {
+function branchesNeedLayout({ roots, nodes }) {
   for (const node of nodes) {
     if (!node.children.length) continue;
-    const children = node.children.map(child => child.block);
-    const { left, right, top, bottom } = flowBounds(children);
-    if (left < node.block.x + nodeWidth || right - left > nodeWidth + waterfallColumnGap / 4) return true;
-    if (children.some((child, index) => index > 0 && child.y < children[index - 1].y)) return true;
-    if (terminalStack(node) && Math.abs((top + bottom) / 2 - (node.block.y + node.height / 2)) > branchGap * 2) return true;
+    const columns = terminalColumns(node) ?? [node.children];
+    for (const [index, column] of columns.entries()) {
+      const children = column.map(child => child.block);
+      const { left, right } = flowBounds(children);
+      const expected = node.block.x + (index + 1) * stride;
+      if (left < expected - waterfallColumnGap / 2 || right > expected + nodeWidth + waterfallColumnGap / 2) return true;
+      if (children.some((child, row) => row > 0 && child.y < children[row - 1].y)) return true;
+    }
+  }
+  const pending = [...roots].reverse();
+  const lastByColumn = new Map();
+  while (pending.length) {
+    const { block, children } = pending.pop();
+    const column = Math.round((block.x - roots[0].block.x) / stride);
+    if (block.y < (lastByColumn.get(column) ?? -Infinity)) return true;
+    lastByColumn.set(column, block.y);
+    for (let index = children.length - 1; index >= 0; index--) pending.push(children[index]);
   }
   return false;
 }

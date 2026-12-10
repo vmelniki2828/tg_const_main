@@ -174,10 +174,10 @@ test('misordered or overlapping cards get a layout preview even when the saved l
   assert.ok(overlaps.get('single').y > overlaps.get('first').y + flowNodeHeight(first));
 });
 
-test('crowded ending menus move sideways as a stack and stay level with their parents', () => {
+test('crowded ending menus widen inside their own branch without interleaving other menus', () => {
   const node = (id, ids, type = 'message') => ({ id, type, buttons: ids.map(target => ({ target })) });
   const leaves = (prefix, count) => Array.from({ length: count }, (_, index) => node(prefix + index, []));
-  const first = leaves('a', 5), second = leaves('b', 5);
+  const first = leaves('a', 7), second = leaves('b', 5);
   const blocks = [node('start', ['first', 'second'], 'start'),
     node('first', first.map(block => block.id)), node('second', second.map(block => block.id)), ...first, ...second];
   const layout = arrangeBlocks(blocks);
@@ -186,10 +186,15 @@ test('crowded ending menus move sideways as a stack and stay level with their pa
   const [a, b] = positioned(blocks.slice(1, 3));
   assert.equal(a.x, b.x);
   assert.equal(firstStack.left, a.x + nodeWidth + waterfallColumnGap);
-  assert.ok(secondStack.left > firstStack.right);
-  assert.ok(Math.abs((firstStack.top + firstStack.bottom) / 2 - (a.y + flowNodeHeight(a) / 2)) < 1);
-  assert.ok(Math.abs((secondStack.top + secondStack.bottom) / 2 - (b.y + flowNodeHeight(b) / 2)) < 1);
-  assert.equal(suggestCompactLayout(positioned(blocks)), null);
+  assert.equal(secondStack.left, b.x + nodeWidth + waterfallColumnGap);
+  assert.ok(firstStack.right > firstStack.left + nodeWidth);
+  assert.ok(secondStack.right > secondStack.left + nodeWidth);
+  assert.ok(firstStack.bottom < secondStack.top);
+  const compact = positioned(blocks);
+  assert.equal(suggestCompactLayout(compact), null);
+  const mixed = compact.map(block => block.id === second[0].id
+    ? { ...block, y: firstStack.top - flowNodeHeight(block) - 30 } : block);
+  assert.ok(suggestCompactLayout(mixed));
 });
 
 test('ordered links in a clear column gap curve between their ports', async () => {
