@@ -471,6 +471,8 @@ test('Studio uses the actual admin session and CSRF middleware without exposing 
   assert.equal(status, 200);
   assert.equal(data.revision, 0);
   assert.equal(data.bot.published[1].id, '42');
+  assert.match(data.bot.blocks[1].success, /с 5\+ депозитами и пополнением от 2000р за текущий или предыдущий месяц/);
+  assert.equal(data.bot.blocks[1].failure, '❌ Квест завершен. Попробуйте еще раз!');
   assert.equal(data.bot.blocks[0].assets[0].url, '/uploads/' + filename);
   assert(!JSON.stringify(data).includes(fakeToken));
   const denied = await request(botPath + '/draft', { method: 'PUT', auth: { ...auth, csrf: 'bad' },
@@ -485,6 +487,7 @@ test('Studio saves drafts atomically and publishes native and legacy graphs with
   blocks[0].title = 'New opening';
   blocks[0].textFormatted = true;
   blocks[0].buttons[0].placement = 'inline';
+  blocks[1].success = 'Собственный текст акции';
   await QuizStats.create({ botId: 'bot', blockId: '42', userId: 13, correctAnswers: 1,
     totalQuestions: 1, percentage: 100, completionTime: 3 });
   // Concurrent revision-zero saves must not overwrite each other.
@@ -507,6 +510,7 @@ test('Studio saves drafts atomically and publishes native and legacy graphs with
   assert.equal(published.editorState.blocks[1].questions[0].buttons[0].isCorrect, true);
   assert.deepEqual(published.editorState.connections, scenario().connections);
   assert.equal(published.editorState.studio.blocks[0].buttons[0].placement, 'inline');
+  assert.equal(published.editorState.studio.blocks[1].success, 'Собственный текст акции');
   assert.equal(published.editorState.studio.blocks[0].assets[0].filename, filename);
   assert.equal(published.token, fakeToken);
   assert.equal(await QuizStats.countDocuments({ botId: 'bot', blockId: '42' }), 1);

@@ -148,7 +148,7 @@ export default function KeyboardFields({ block, blocks, bot, update }) {
   function add(placement) {
     const id = uid();
     added.current = true;
-    update({ buttons: [...block.buttons, { id, label: t('Нова кнопка'), target: '', url: '', placement }] });
+    update({ buttons: [...block.buttons, { id, label: 'Новая кнопка', target: '', url: '', placement }] });
     setExpanded(id);
   }
 

@@ -7,7 +7,7 @@ const { dirname, join } = require('node:path');
 const { test } = require('node:test');
 const vm = require('node:vm');
 const {
-  callbackMatches, createStudioRuntime, formatLegacyMessage, formatStudioMessage, isSystemLabel, russianOutcome, sendTelegramMessage,
+  callbackMatches, createStudioRuntime, formatLegacyMessage, formatStudioMessage, isSystemLabel, sendTelegramMessage, telegramResultMessage,
 } = require('../telegramScenario');
 
 const dependencies = Promise.all([
@@ -208,7 +208,7 @@ test('a published Studio scenario handles a Telegram quiz and its completion cal
 
   ctx.callbackQuery = { data: answer };
   await updates.get('callback_query')(ctx);
-  assert.match(calls.at(-1)[1], /^Отлично! Задание выполнено\.[\s\S]*<code>TEST-CODE<\/code>/);
+  assert.match(calls.at(-1)[1], /^Поздравляем! Вы успешно прошли квиз!\nВажно: бонус доступен для игроков с 5\+ депозитами и пополнением от 2000р за текущий или предыдущий месяц\.[\s\S]*<code>TEST-CODE<\/code>/);
   assert.equal(stats.length, 1);
   assert.equal(stats[0].query.blockId, quiz.id);
   assert.equal(stats[0].result.correctAnswers, 1);
@@ -218,10 +218,10 @@ test('a published Studio scenario handles a Telegram quiz and its completion cal
   assert.equal(calls.at(-1)[1], 'Дякую');
 });
 
-test('old Studio defaults and keyboard actions work with the Russian Telegram messages', () => {
-  assert.equal(russianOutcome('Чудово! Завдання виконано.'), 'Отлично! Задание выполнено.');
-  assert.equal(russianOutcome('Спробуй ще раз.'), 'Попробуй ещё раз.');
-  assert.equal(russianOutcome('Мій текст для квізу'), 'Мій текст для квізу');
+test('old Studio defaults and keyboard actions work with the Russian Telegram messages', async () => {
+  assert.equal(await telegramResultMessage('trivia', 'success', 'Чудово! Завдання виконано.'), 'Отлично! Задание выполнено.');
+  assert.equal(await telegramResultMessage('quiz', 'failure', 'Спробуй ще раз.'), '❌ Квест завершен. Попробуйте еще раз!');
+  assert.equal(await telegramResultMessage('quiz', 'success', 'Мій текст для квізу'), 'Мій текст для квізу');
   assert.equal(isSystemLabel('continue', 'Продовжити'), true);
   assert.equal(isSystemLabel('continue', 'Продолжить'), true);
   assert.equal(isSystemLabel('loyalty', '🎁 СИСТЕМА ЛОЯЛЬНОСТІ'), true);

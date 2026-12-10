@@ -2,7 +2,7 @@ const { Telegraf } = require('telegraf');
 const path = require('node:path');
 const {
   callbackMatches, createStudioRuntime, escapeTelegramHtml,
-  formatLegacyMessage: formatMessageWithMarkdownLinksToHtml, isSystemLabel, russianOutcome, sendTelegramMessage, systemLabels,
+  formatLegacyMessage: formatMessageWithMarkdownLinksToHtml, isSystemLabel, sendTelegramMessage, systemLabels, telegramResultMessage,
 } = require('./telegramScenario');
 const { Bot, User, QuizStats, TriviaStats, Loyalty, LoyaltyConfig, LoyaltyPromoCode } = require('./models');
 const { claimQuizPromoCode } = require('./quizPromoCodes');
@@ -1302,7 +1302,7 @@ function setupBotHandlers(bot, blocks, connections, studio) {
         
         if (isCorrect) {
           const studioBlock = studio?.block(currentBlockId);
-          const successText = russianOutcome(studioBlock?.success || currentBlock.successMessage || 'Поздравляем! Верно!');
+          const successText = await telegramResultMessage('trivia', 'success', studioBlock?.success || currentBlock.successMessage);
           let fullHtml = studioBlock
             ? studio.format(successText, studioBlock.successFormatted)
             : formatMessageWithMarkdownLinksToHtml(successText);
@@ -1323,7 +1323,7 @@ function setupBotHandlers(bot, blocks, connections, studio) {
           }
         } else {
           const studioBlock = studio?.block(currentBlockId);
-          const failure = russianOutcome(studioBlock?.failure || currentBlock.failureMessage || 'Попробуйте ещё раз.');
+          const failure = await telegramResultMessage('trivia', 'failure', studioBlock?.failure || currentBlock.failureMessage);
           if (studioBlock) {
             await sendStudioBlock(ctx, currentBlockId, { html: studio.format(failure, studioBlock.failureFormatted) });
           } else await ctx.reply(formatMessageWithMarkdownLinksToHtml(failure), { parse_mode: 'HTML' });
@@ -1506,14 +1506,14 @@ function setupBotHandlers(bot, blocks, connections, studio) {
            let finalHtml;
            const studioQuiz = studio?.block(quizState.blockId);
            if (correctAnswers === totalQuestions) {
-             const successMessage = russianOutcome(studioQuiz?.success || quizBlock.finalSuccessMessage || '🏆 Поздравляем! Вы успешно прошли квиз!');
+             const successMessage = await telegramResultMessage('quiz', 'success', studioQuiz?.success || quizBlock.finalSuccessMessage);
              finalHtml = (studioQuiz ? studio.format(successMessage, studioQuiz.successFormatted)
                : formatMessageWithMarkdownLinksToHtml(successMessage)) + escapeTelegramHtml(statsSuffix);
              if (promoCode) {
                finalHtml += '\n\n🎁 Ваш промокод: <code>' + escapeTelegramHtml(promoCode) + '</code>';
              }
            } else {
-             const failMsg = russianOutcome(studioQuiz?.failure || quizBlock.finalFailureMessage || '❌ Квест завершен. Попробуйте еще раз!');
+             const failMsg = await telegramResultMessage('quiz', 'failure', studioQuiz?.failure || quizBlock.finalFailureMessage);
              finalHtml = (studioQuiz ? studio.format(failMsg, studioQuiz.failureFormatted)
                : formatMessageWithMarkdownLinksToHtml(failMsg)) + escapeTelegramHtml(statsSuffix);
            }

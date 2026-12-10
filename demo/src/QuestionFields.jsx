@@ -31,10 +31,10 @@ export default function QuestionFields({ questions, onChange, notify, required =
         })} />}
       </div>)}
       <div className="row-actions">
-        <Button icon={Plus} onClick={() => change(index, { options: [...question.options, required ? '' : 'Новий варіант'] })}>{t("Варіант відповіді")}</Button>
+        <Button icon={Plus} onClick={() => change(index, { options: [...question.options, required ? '' : 'Новый вариант'] })}>{t("Варіант відповіді")}</Button>
         <MediaField label={t("Вкладення до запитання")} value={attachments(question)} onChange={assets => change(index, { assets })} notify={notify} />
       </div>
     </fieldset>)}
-    <Button icon={Plus} onClick={() => onChange([...questions, required ? emptyQuestion() : { text: 'Нове запитання', options: ['Так', 'Ні'], correct: 0 }])}>{t("Додати запитання")}</Button>
+    <Button icon={Plus} onClick={() => onChange([...questions, required ? emptyQuestion() : { text: 'Новый вопрос', options: ['Да', 'Нет'], correct: 0 }])}>{t("Додати запитання")}</Button>
   </div>;
 }

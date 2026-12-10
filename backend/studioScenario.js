@@ -277,13 +277,16 @@ async function legacyBlocks(doc) {
 }
 
 async function studioBot(doc) {
+  const { withResultMessages } = await import('../demo/src/bot-copy.js');
   const details = metadata(doc);
   const stored = doc.editorState?.studio;
   const studio = stored?.schemaVersion === 1 && Array.isArray(stored.blocks) && Number.isSafeInteger(stored.revision) ? stored : null;
   const legacy = studio ? null : await legacyBlocks(doc);
-  const published = studio?.blocks ?? (details.status === 'draft' ? [] : legacy.published.length ? legacy.blocks : []);
+  const rawPublished = studio?.blocks ?? (details.status === 'draft' ? [] : legacy.published.length ? legacy.blocks : []);
+  const draft = doc.studioDraft?.blocks ?? studio?.blocks ?? legacy.blocks;
+  const published = rawPublished.map(withResultMessages);
   return {
-    ...details, color: 'blue', icon: 'pulse', blocks: doc.studioDraft?.blocks ?? studio?.blocks ?? legacy.blocks,
+    ...details, color: 'blue', icon: 'pulse', blocks: draft === rawPublished ? published : draft.map(withResultMessages),
     archivedCampaigns: doc.studioDraft?.archivedCampaigns ?? {},
     published, revision: studio?.revision ?? legacy.revision,
     legacyDirectIds: studio?.legacyDirectIds ?? [],

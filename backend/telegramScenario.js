@@ -8,17 +8,14 @@ const systemLabels = {
   back: '⬅️ Назад', loyalty: '🎁 СИСТЕМА ЛОЯЛЬНОСТИ', continue: 'Продолжить', start: 'На старт',
 };
 const previousLabels = { loyalty: '🎁 СИСТЕМА ЛОЯЛЬНОСТІ', continue: 'Продовжити' };
-const previousOutcomes = new Map([
-  ['Чудово! Завдання виконано.', 'Отлично! Задание выполнено.'],
-  ['Спробуй ще раз.', 'Попробуй ещё раз.'],
-]);
+const botCopy = import('../demo/src/bot-copy.js');
 
 function isSystemLabel(type, text) {
   return text === systemLabels[type] || (Object.hasOwn(previousLabels, type) && text === previousLabels[type]);
 }
 
-function russianOutcome(value) {
-  return previousOutcomes.get(value) ?? value;
+async function telegramResultMessage(type, outcome, value) {
+  return (await botCopy).resultMessage(type, outcome, value);
 }
 
 function escapeTelegramHtml(value) {
@@ -261,5 +258,5 @@ function splitTelegramHtml(html) {
 
 module.exports = {
   callbackMatches, createStudioRuntime, escapeTelegramHtml, formatLegacyMessage, formatStudioMessage,
-  isSystemLabel, russianOutcome, sendTelegramMessage, systemLabels, telegramMarkup,
+  isSystemLabel, sendTelegramMessage, systemLabels, telegramMarkup, telegramResultMessage,
 };

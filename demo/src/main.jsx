@@ -6,6 +6,7 @@ import { Activity, BarChart3, Bell, Bot, ChevronDown, ChevronRight, CircleCheck,
 import '@fontsource-variable/inter';
 import './styles.css';
 import { createDemo, date, day, makeBot, periods, telegramHandle, uid } from './data';
+import { subscribeForBonus } from './bot-copy.js';
 import Dashboard from './Dashboard';
 import Builder, { TestChat } from './Builder';
 import Analytics from './Analytics';
@@ -207,7 +208,7 @@ function App({ store, snapshot }) {
     } else {
       const next = makeBot(values);
       next.versions = [];
-      const loyalty = { enabled: false, requires: true, channel: '', channelTitle: '', auto: false, nextCheckAt: 0, missing: 'Підпишись на канал, щоб отримати бонус.',
+      const loyalty = { enabled: false, requires: true, channel: '', channelTitle: '', auto: false, nextCheckAt: 0, missing: subscribeForBonus,
         rewards: Object.fromEntries(periods.map(period => [period, { enabled: false, message: '' }])) };
       change(state => ({ ...state, bots: [next, ...state.bots], loyalty: { ...state.loyalty, [next.id]: loyalty } }), 'Створено бота · ' + next.name);
       openBot(next.id);

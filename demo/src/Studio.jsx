@@ -12,7 +12,7 @@ import { createRemoteWorkspace } from './workspace-store.js';
 
 const previewHandlers = {
   record: () => '', log: () => {},
-  rewards: () => t('Тестовий чат використовує демонстраційні винагороди.'),
+  rewards: () => 'Тестовый чат использует демонстрационные награды.',
 };
 
 export default function Studio({ id, bots, location, setBot, notify, navigation, onStore, children }) {

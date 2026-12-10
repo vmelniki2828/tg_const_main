@@ -13,6 +13,8 @@ test('creating a quiz draft only changes the chosen start menu entry', () => {
 
   const added = createQuizDraft(blocks, { ...input, entry: 'new', buttonText: 'New quiz' });
   assert.equal(added.quiz.title, 'New quiz');
+  assert.match(added.quiz.success, /с 5\+ депозитами и пополнением от 2000р за текущий или предыдущий месяц/);
+  assert.equal(added.quiz.failure, '❌ Квест завершен. Попробуйте еще раз!');
   assert.deepEqual(added.quiz.questions, [{ text: 'Question', options: ['A', 'B'], correct: 1 }]);
   assert.deepEqual(added.blocks[0].buttons.slice(0, 2), [entry, website]);
   assert.equal(added.blocks[0].buttons[2].target, added.quiz.id);

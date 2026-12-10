@@ -1,4 +1,5 @@
 import { languages, locale } from './i18n.js';
+import { resultMessage, subscribeForBonus } from './bot-copy.js';
 
 import { periods } from './loyalty-periods.js';
 
@@ -29,38 +30,38 @@ const bots = [
 
 export function newBlock(type = 'message', position = {}) {
   const content = {
-    start: ['Привітання', 'Привіт! Раді бачити тебе. Обери, що цікавить.'],
-    message: ['Нове повідомлення', 'Напиши повідомлення для користувача.'],
-    quiz: ['Новий квіз', 'Перевір свої знання та отримай бонус.'],
-    trivia: ['Нова вікторина', 'Напиши відповідь у чаті.'],
+    start: ['Приветствие', 'Привет! Рады тебя видеть. Выбери, что тебя интересует.'],
+    message: ['Новое сообщение', 'Напиши сообщение для пользователя.'],
+    quiz: ['Новый квиз', 'Проверь свои знания и получи бонус.'],
+    trivia: ['Новая викторина', 'Напиши ответ в чате.'],
   }[type];
   return {
     id: uid(), type, title: content[0], text: content[1], command: type === 'start' ? 'start' : '',
     buttons: [], media: null, x: position.x ?? 48, y: position.y ?? 48,
-    questions: type === 'quiz' ? [{ text: 'Текст запитання', options: ['Правильна відповідь', 'Інша відповідь'], correct: 0 }] : [],
-    answer: '', success: 'Чудово! Завдання виконано.', failure: 'Спробуй ще раз.', returnToStart: true,
+    questions: type === 'quiz' ? [{ text: 'Текст вопроса', options: ['Правильный ответ', 'Другой ответ'], correct: 0 }] : [],
+    answer: '', success: resultMessage(type, 'success'), failure: resultMessage(type, 'failure'), returnToStart: true,
   };
 }
 
 function starter(id, name, full) {
-  const start = { ...newBlock('start'), id: id + '-start', title: 'Вітальне повідомлення', text: 'Привіт! Це ' + name + '. Тут можна пройти квіз і забрати винагороду.' };
+  const start = { ...newBlock('start'), id: id + '-start', title: 'Приветствие', text: 'Привет! Это ' + name + '. Здесь можно пройти квиз и получить награду.' };
   if (!full) return [start];
-  const welcome = { ...newBlock('message'), id: id + '-welcome', x: 350, y: 54, title: 'Головне меню', text: 'Що хочеш зробити далі?' };
-  const quiz = { ...newBlock('quiz'), id: id + '-quiz', x: 650, y: 25, title: 'Квіз тижня', questions: [
-    { text: 'Скільки днів має тиждень?', options: ['П’ять', 'Сім', 'Десять'], correct: 1 },
-    { text: 'Який колір утворюють синій та жовтий?', options: ['Зелений', 'Червоний', 'Фіолетовий'], correct: 0 },
+  const welcome = { ...newBlock('message'), id: id + '-welcome', x: 350, y: 54, title: 'Главное меню', text: 'Что хочешь сделать дальше?' };
+  const quiz = { ...newBlock('quiz'), id: id + '-quiz', x: 650, y: 25, title: 'Квиз недели', questions: [
+    { text: 'Сколько дней в неделе?', options: ['Пять', 'Семь', 'Десять'], correct: 1 },
+    { text: 'Какой цвет получится, если смешать синий и жёлтый?', options: ['Зелёный', 'Красный', 'Фиолетовый'], correct: 0 },
   ] };
-  const trivia = { ...newBlock('trivia'), id: id + '-trivia', x: 650, y: 265, title: 'Слово дня', text: 'Яка столиця України?', answer: 'Київ' };
-  const loyalty = { ...newBlock('message'), id: id + '-loyalty', x: 350, y: 300, title: 'Твої винагороди', text: 'Тут з’являються твої винагороди за участь у спільноті.' };
-  start.buttons = [{ id: id + '-1', label: 'Відкрити меню', target: welcome.id, url: '' }];
+  const trivia = { ...newBlock('trivia'), id: id + '-trivia', x: 650, y: 265, title: 'Слово дня', text: 'Как называется столица Украины?', answer: 'Киев, Київ' };
+  const loyalty = { ...newBlock('message'), id: id + '-loyalty', x: 350, y: 300, title: 'Твои награды', text: 'Здесь появляются твои награды за участие в сообществе.' };
+  start.buttons = [{ id: id + '-1', label: 'Открыть меню', target: welcome.id, url: '' }];
   welcome.buttons = [
-    { id: id + '-2', label: 'Пройти квіз', target: quiz.id, url: '' },
-    { id: id + '-3', label: 'Відгадати слово', target: trivia.id, url: '' },
-    { id: id + '-4', label: 'Мої винагороди', target: loyalty.id, url: '' },
+    { id: id + '-2', label: 'Пройти квиз', target: quiz.id, url: '' },
+    { id: id + '-3', label: 'Угадать слово', target: trivia.id, url: '' },
+    { id: id + '-4', label: 'Мои награды', target: loyalty.id, url: '' },
   ];
   loyalty.buttons = [
-    { id: id + '-5', label: 'Назад до меню', target: welcome.id, url: '' },
-    { id: id + '-6', label: 'Перевірити винагороди', target: 'loyalty', url: '' },
+    { id: id + '-5', label: 'Назад в меню', target: welcome.id, url: '' },
+    { id: id + '-6', label: 'Проверить награды', target: 'loyalty', url: '' },
   ];
   return [start, welcome, quiz, trivia, loyalty];
 }
@@ -97,8 +98,8 @@ export function createDemo() {
       usedBy: [0, 1, 23, 24].includes(i) ? people.find(p => p.botId === bot.id)?.id || '' : '', when: day(i % 12),
     }))),
     loyalty: Object.fromEntries(bots.map(bot => [bot.id, { enabled: bot.status === 'active', requires: true,
-      channel: '@' + bot.id + '_community_demo', missing: 'Підпишись на канал, щоб отримати бонус.',
-      rewards: Object.fromEntries(periods.map((period, i) => [period, { enabled: i < 3, message: 'Твоя винагорода готова!' }])) }])),
+      channel: '@' + bot.id + '_community_demo', missing: subscribeForBonus,
+      rewards: Object.fromEntries(periods.map((period, i) => [period, { enabled: i < 3, message: 'Твоя награда готова!' }])) }])),
     giveaways: [
       { id: 'weekly', name: 'Винагороди за тиждень', botId: 'pulse', status: 'draft', when: day(1),
         description: 'Розіграш для учасників спільноти Pulse.', channels: '@pulse_community_demo',

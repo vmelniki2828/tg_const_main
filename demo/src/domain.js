@@ -1,6 +1,6 @@
 import { sources } from './data.js';
 import { loyaltyPeriods, periodName } from './loyalty-periods.js';
-import { messageError, t } from './i18n.js';
+import { messageError } from './i18n.js';
 import { buttonIsConfigured } from './telegram-keyboard.js';
 import { activeScenario, archivedCampaign, canArchiveBlock } from './campaign-archive.js';
 import { reachableScenario } from './flow-links.js';
@@ -241,14 +241,14 @@ export function startTarget(value, blocks) {
 
 export function chatRewards(state, botId, personId) {
   const config = state.loyalty[botId];
-  if (!config?.enabled) return t('Програму лояльності вимкнено.');
+  if (!config?.enabled) return 'Программа лояльности отключена.';
   const person = state.people.find(p => p.botId === botId && p.id === personId);
   if (config.requires && person?.subscribed === false) return [config.missing, config.channelTitle || config.channel].filter(Boolean).join('\n');
   const personal = state.codes.filter(code => code.botId === botId && code.usedBy === personId);
   return loyaltyPeriods(config).filter(period => period.enabled).map(period => {
     const code = personal.find(item => item.scope === period.id);
-    return periodName(period) + ' · ' + (code ? period.message + ' ' + code.code : t('Ваучер ще не видано'));
-  }).join('\n') || t('Наразі доступних винагород немає.');
+    return periodName(period, 'ru-RU') + ' · ' + (code ? period.message + ' ' + code.code : 'Ваучер ещё не выдан');
+  }).join('\n') || 'Сейчас доступных наград нет.';
 }
 
 export function prizeSlots(prizes) {

@@ -13,6 +13,7 @@ import KeyboardFields, { ScenarioTargetOptions } from './KeyboardFields';
 import { ChatButton, ChatKeyboard } from './ChatKeyboard';
 import { buttonAction, buttonPlacement, keyboardColumns } from './telegram-keyboard.js';
 import { messagePlainText } from './message-format.js';
+import { resultMessage } from './bot-copy.js';
 import { requestFlowWork } from './flow-worker-client';
 import { attachmentsOf as attachments } from './flow-content';
 import { moveNode } from './flow-geometry';
@@ -147,7 +148,7 @@ export function TestChat({ bot, close, record, log, rewards, start = '', label =
     } else {
       const success = points === block.questions.length;
       const code = record(block, success, Math.round(points / block.questions.length * 100), nextAnswers, Date.now() - startedAt.current);
-      messages.push({ role: 'bot', text: success ? block.success : block.failure,
+      messages.push({ role: 'bot', text: resultMessage('quiz', success ? 'success' : 'failure', success ? block.success : block.failure),
         formatted: success ? block.successFormatted : block.failureFormatted, code });
       setCompleted(true);
     }
@@ -168,13 +169,13 @@ export function TestChat({ bot, close, record, log, rewards, start = '', label =
       const command = bot.blocks.find(b => b.command.trim().replace(/^\//, '').toLowerCase() === text.slice(1).toLowerCase());
       if (command) { enter(command.id, text); return; }
     }
-    let response = { role: 'bot', text: t("Оберіть кнопку або введіть /start.") };
+    let response = { role: 'bot', text: 'Выберите кнопку или отправьте /start.' };
     if (block.type === 'trivia' && !completed) {
       const allowed = block.answer.split(',').map(a => a.trim().toLocaleLowerCase('uk')).filter(Boolean);
       const success = allowed.includes(text.toLocaleLowerCase('uk'));
       const answer = { question: messagePlainText(block.text, block.textFormatted), answer: text, correct: success };
       const code = record(block, success, success ? 100 : 0, [answer], Date.now() - startedAt.current);
-      response = { role: 'bot', text: success ? block.success : block.failure,
+      response = { role: 'bot', text: resultMessage('trivia', success ? 'success' : 'failure', success ? block.success : block.failure),
         formatted: success ? block.successFormatted : block.failureFormatted, code };
       if (success) setCompleted(true);
       log?.(sessionId.current, [{ type: 'answer', blockId: block.id }], sessionSource.current);
@@ -215,12 +216,12 @@ export function TestChat({ bot, close, record, log, rewards, start = '', label =
     const group = placement === 'inline' ? inline : keyboard;
     group.push(<ChatButton key={button.id} button={button} click={() => clickButton(button, placement)} />);
   }
-  if (visited.length) choices.push(<Button key="back" onClick={() => enter(visited.at(-1), t('Назад'), { back: true })}>{t('Назад')}</Button>);
+  if (visited.length) choices.push(<Button key="back" onClick={() => enter(visited.at(-1), 'Назад', { back: true })}>Назад</Button>);
   if (completed && block.successTarget && (block.type === 'trivia' || correct === block.questions.length)) {
-    choices.push(<Button key="continue" onClick={() => enter(block.successTarget, t('Продовжити'))}>{t('Продовжити')}</Button>);
+    choices.push(<Button key="continue" onClick={() => enter(block.successTarget, 'Продолжить')}>Продолжить</Button>);
   }
   if (completed && block.returnToStart) choices.push(<Button key="start" icon={RotateCcw}
-    onClick={() => enter(startTarget('', bot.blocks).block.id, '/start', { source: sources[0] })}>{t('На старт')}</Button>);
+    onClick={() => enter(startTarget('', bot.blocks).block.id, '/start', { source: sources[0] })}>На старт</Button>);
 
   const showKeyboard = Boolean(keyboard.length && !keyboardHidden);
 
@@ -231,7 +232,7 @@ export function TestChat({ bot, close, record, log, rewards, start = '', label =
           {message.assets?.map((asset, i) => <Attachment key={asset.id || i} asset={asset} />)}
           {message.role === 'bot' ? <RenderMessage text={message.text} formatted={message.formatted}
             onLink={label => trackClick('text:' + block.id + ':' + label, label)} /> : message.text}
-          {message.code && <>{t("\nВаучер: ")}<code>{message.code}</code></>}
+          {message.code && <>{'\nВаучер: '}<code>{message.code}</code></>}
         </div>
         {index === history.length - 1 && <ChatKeyboard buttons={inline} mode="inline" columns={keyboardColumns(block, 'inline')} />}
       </div>)}

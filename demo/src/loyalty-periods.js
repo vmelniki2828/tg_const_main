@@ -25,12 +25,12 @@ export function loyaltyPeriods(config) {
   });
 }
 
-export function periodName(period) {
-  return period.name || formatPeriodDuration(period.duration);
+export function periodName(period, language) {
+  return period.name || formatPeriodDuration(period.duration, language);
 }
 
-export function formatPeriodDuration({ amount, unit }) {
-  return new Intl.NumberFormat(locale(), { style: 'unit', unit, unitDisplay: 'long' }).format(amount);
+export function formatPeriodDuration({ amount, unit }, language = locale()) {
+  return new Intl.NumberFormat(language, { style: 'unit', unit, unitDisplay: 'long' }).format(amount);
 }
 
 export function saveLoyaltyPeriod(config, id, { name, amount, unit, enabled, message }) {
