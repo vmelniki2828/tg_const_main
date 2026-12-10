@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { uid } from './data.js';
 import { loyaltyTarget } from './domain.js';
@@ -18,7 +18,8 @@ const replyOptions = {
 };
 
 function Toggle({ label, checked, onChange }) {
-  return <label className="checkbox"><input type="checkbox" checked={Boolean(checked)}
+  const id = useId();
+  return <label className="checkbox" htmlFor={id}><input id={id} type="checkbox" checked={Boolean(checked)}
     onChange={event => onChange(event.target.checked)} /> {t(label)}</label>;
 }
 
@@ -188,7 +189,8 @@ export default function KeyboardFields({ block, blocks, bot, update }) {
           <input maxLength={64} value={reply.input_field_placeholder || ''}
             onChange={event => update({ replyKeyboard: { ...reply, input_field_placeholder: event.target.value } })} />
         </Field>
-        {Object.entries(replyOptions).map(([key, label]) => <Toggle key={key} label={label} checked={reply[key]}
+        {Object.entries(replyOptions).map(([key, label]) => <Toggle key={key} label={label}
+          checked={reply[key] ?? (key === 'resize_keyboard')}
           onChange={checked => update({ replyKeyboard: { ...reply, [key]: checked } })} />)}
       </fieldset>
     </details>

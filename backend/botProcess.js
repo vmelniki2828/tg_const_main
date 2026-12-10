@@ -70,7 +70,7 @@ async function sendWithTimeout(operation, milliseconds) {
 async function sendMediaMessage(ctx, message, mediaFiles, keyboard = [], inlineKeyboard = [], options = {}) {
   const html = options.html ?? formatMessageWithMarkdownLinksToHtml(message);
   const transport = {
-    keyboard, inlineKeyboard, replyOptions: options.replyOptions ?? { resize_keyboard: true }, removeReply: options.removeReply,
+    keyboard, inlineKeyboard, replyOptions: options.replyOptions, removeReply: options.removeReply,
     uploadsDir: path.join(__dirname, 'uploads'), send: sendWithTimeout,
   };
   try {

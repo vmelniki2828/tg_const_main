@@ -155,8 +155,9 @@ function callbackMatches(action, currentBlockId, quizState) {
 }
 
 function telegramMarkup(keyboard, inlineKeyboard, preferences = {}, removeReply = false) {
-  const flags = Object.fromEntries(['resize_keyboard', 'is_persistent', 'one_time_keyboard', 'selective']
-    .filter(key => typeof preferences[key] === 'boolean').map(key => [key, preferences[key]]));
+  const flags = { resize_keyboard: preferences.resize_keyboard !== false,
+    ...Object.fromEntries(['is_persistent', 'one_time_keyboard', 'selective']
+      .filter(key => typeof preferences[key] === 'boolean').map(key => [key, preferences[key]])) };
   const placeholder = preferences.input_field_placeholder?.trim();
   if (placeholder) flags.input_field_placeholder = [...placeholder].slice(0, 64).join('');
   const reply = keyboard.length ? { keyboard, ...flags } : removeReply ? { remove_keyboard: true } : undefined;

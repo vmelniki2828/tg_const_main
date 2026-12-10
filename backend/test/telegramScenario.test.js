@@ -171,6 +171,7 @@ test('a published Studio scenario handles a Telegram quiz and its completion cal
 
   const base = { assets: [], questions: [], text: '', buttons: [], command: '', answer: '', x: 0, y: 0 };
   const start = { ...base, id: 'start', title: 'Старт', type: 'start', text: '**Вітаю**', textFormatted: true,
+    replyKeyboard: { input_field_placeholder: '' },
     buttons: [
       { id: 'open-quiz', label: 'Квіз', target: 'quiz-1', placement: 'inline' },
       { id: 'open-message', label: 'Довідка', target: 'done', placement: 'reply' },
@@ -194,6 +195,7 @@ test('a published Studio scenario handles a Telegram quiz and its completion cal
   ctx.message = { text: '/start' };
   await commands.get('start')(ctx);
   assert.equal(calls[1][1], '<b>Вітаю</b>');
+  assert.equal(calls[0][2].reply_markup.resize_keyboard, true);
   const openQuiz = calls[1][2].reply_markup.inline_keyboard[0][0].callback_data;
   delete ctx.message;
   ctx.callbackQuery = { data: openQuiz };
