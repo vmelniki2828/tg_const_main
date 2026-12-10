@@ -268,7 +268,7 @@ test('live voucher top-ups are additive and pool deletion preserves issued codes
   ]);
   const importResult = await request(quiz, { auth, method: 'POST', body: { codes: ['NEW+C', 'OTHER-ENTRY', 'ISSUED', 'NEW+C'] } });
   assert.equal(importResult.status, 200, JSON.stringify(importResult.data));
-  assert.deepEqual(importResult.data, { added: 1, skipped: 2 });
+  assert.deepEqual(importResult.data, { added: 1, moved: 0, issued: 1, transferable: 1, skipped: 2 });
   const [availability, filtered, wrongPool] = await Promise.all([
     request(overview, { auth }),
     request(quiz + '?search=%2B&status=available', { auth }),
@@ -288,6 +288,37 @@ test('live voucher top-ups are additive and pool deletion preserves issued codes
   assert.equal((await request(quiz + '?status=used', { auth })).data.rows[0].code, 'ISSUED');
   assert.equal(await PromoCode.countDocuments({ botId: 'other-bot' }), 1);
   await Promise.all([PromoCode.deleteMany({}), LoyaltyPromoCode.deleteMany({})]);
+});
+
+test('voucher import transfers only confirmed unused codes and leaves other pool history intact', async () => {
+  const auth = await login();
+  const path = '/api/studio/vouchers/bot/quiz/42';
+  const codes = ['MOVE-ME', 'TAKEN-AFTER-IMPORT', 'ALREADY-ISSUED', 'MISSING-LATER'];
+  const foreign = { botId: 'source-bot', quizId: 'old-quiz' };
+  try {
+    await PromoCode.create([
+      { ...foreign, code: codes[0] },
+      { ...foreign, code: codes[1] },
+      { ...foreign, code: codes[2], activated: true, activatedBy: 123456 },
+    ]);
+    const importResult = await request(path, { auth, method: 'POST', body: { codes } });
+    assert.equal(importResult.status, 200);
+    assert.deepEqual(importResult.data, { added: 1, moved: 0, issued: 1, transferable: 2, skipped: 3 });
+    assert.equal(await PromoCode.countDocuments(foreign), 3);
+    await PromoCode.updateOne({ code: codes[1] }, { $set: { activated: true, activatedBy: 123457 } });
+    await PromoCode.deleteOne({ code: codes[3] });
+
+    const transfer = () => request(path, { auth, method: 'POST', body: { codes, moveUnused: true } });
+    const results = await Promise.all([transfer(), transfer()]);
+    assert.ok(results.every(result => result.status === 200));
+    assert.deepEqual(results.map(result => result.data.moved).sort(), [0, 1]);
+    assert.ok(results.every(result => result.data.issued === 2 && result.data.added === 0));
+    assert.equal(await PromoCode.countDocuments({ botId: 'bot', quizId: '42', code: codes[0], activated: false }), 1);
+    assert.equal(await PromoCode.countDocuments({ ...foreign, activated: true }), 2);
+    assert.equal(await PromoCode.countDocuments({ code: codes[3] }), 0);
+  } finally {
+    await PromoCode.deleteMany({ code: { $in: codes } });
+  }
 });
 
 test('live reports scope dates, source filters, subscribers and activity paths to the requested bot', async () => {

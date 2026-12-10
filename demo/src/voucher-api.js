@@ -8,8 +8,8 @@ export const voucherApi = {
   list: (id, kind, scope, filters, signal) =>
     studioApi.request(poolPath(id, kind, scope) + '?' + new URLSearchParams(filters), { signal }),
   exportHref: (id, kind, scope) => '/api' + poolPath(id, kind, scope) + '/export',
-  add: (id, kind, scope, codes) =>
-    studioApi.request(poolPath(id, kind, scope), { method: 'POST', json: { codes }, timeout: 120000 }),
+  add: (id, kind, scope, codes, moveUnused) =>
+    studioApi.request(poolPath(id, kind, scope), { method: 'POST', json: { codes, moveUnused }, timeout: 120000 }),
   remove: (id, kind, scope) =>
     studioApi.request(poolPath(id, kind, scope), { method: 'DELETE' }),
 };

@@ -123,19 +123,32 @@ function createAdminVoucherRouter({ Bot, LoyaltyConfig, LoyaltyPromoCode, PromoC
     const codes = codeList(req.body?.codes);
     const { Model, filter } = await pool(req);
     const key = Model === PromoCode ? {} : filter;
-    const operations = codes.map(code => ({
-      updateOne: { filter: { ...key, code },
-        update: { $setOnInsert: { _id: new Types.ObjectId(), ...filter, code, activated: false } }, upsert: true },
-    }));
-    let added;
-    try {
-      added = (await Model.bulkWrite(operations, { ordered: false })).upsertedCount;
-    } catch (error) {
-      if (!error.writeErrors?.length || error.writeErrors.some(item => item.code !== 11000) ||
-          error.result?.getWriteConcernError?.()) throw error;
-      added = error.result.upsertedCount;
+    const codeFilter = { ...key, code: { $in: codes } };
+    const transferableFilter = Model === PromoCode ? { ...codeFilter, $nor: [filter],
+      activated: unused, activatedBy: null, activatedAt: null, allocationKey: null } : null;
+    let added = 0;
+    let moved = 0;
+    if (req.body.moveUnused === true) {
+      if (!transferableFilter) throw requestError(400, 'Цей запас не підтримує перенесення кодів.');
+      moved = (await PromoCode.updateMany(transferableFilter, { $set: { ...filter, activated: false } })).modifiedCount;
+    } else {
+      const operations = codes.map(code => ({
+        updateOne: { filter: { ...key, code },
+          update: { $setOnInsert: { _id: new Types.ObjectId(), ...filter, code, activated: false } }, upsert: true },
+      }));
+      try {
+        added = (await Model.bulkWrite(operations, { ordered: false })).upsertedCount;
+      } catch (error) {
+        if (!error.writeErrors?.length || error.writeErrors.some(item => item.code !== 11000) ||
+            error.result?.getWriteConcernError?.()) throw error;
+        added = error.result.upsertedCount;
+      }
     }
-    res.json({ added, skipped: codes.length - added });
+    const [issued, transferable] = await Promise.all([
+      Model.countDocuments({ ...codeFilter, activated: true }).maxTimeMS(MAX_QUERY_MS),
+      transferableFilter ? PromoCode.countDocuments(transferableFilter).maxTimeMS(MAX_QUERY_MS) : 0,
+    ]);
+    res.json({ added, moved, issued, transferable, skipped: codes.length - added - moved });
   }));
 
   router.delete(poolRoute, route(async (req, res) => {

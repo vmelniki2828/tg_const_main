@@ -122,9 +122,10 @@ export function createDemo() {
   };
 }
 
-export function importCsv(text) {
+export function importCsv(text, separator) {
   const input = text.replace(/^\uFEFF/, '');
-  const delimiter = (input.split(/\r?\n/, 1)[0].match(/;/g)?.length || 0) > (input.split(/\r?\n/, 1)[0].match(/,/g)?.length || 0) ? ';' : ',';
+  const [firstLine] = input.split(/[\r\n]/, 1);
+  const delimiter = separator ?? ((firstLine.match(/;/g)?.length || 0) > (firstLine.match(/,/g)?.length || 0) ? ';' : ',');
   const rows = [];
   let row = [], cell = '', quoted = false;
   for (let i = 0; i < input.length; i++) {

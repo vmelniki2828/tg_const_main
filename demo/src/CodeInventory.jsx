@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Download, FileUp, Plus, Search, Trash2 } from 'lucide-react';
 import { t } from './i18n.js';
-import { day, exportExcel, importCsv, number, periods, uid } from './data';
+import { day, exportExcel, number, periods, uid } from './data';
 import { periodName } from './loyalty-periods.js';
 import { Button, Confirm, DataTable, Field, IconButton, PanelHeader, Status } from './ui';
 import { archiveHref } from './workspace-api';
 import { useLiveResource } from './live-resource.js';
 import { voucherApi } from './voucher-api.js';
+import { decodeVoucherFile, parseVoucherCodes } from './voucher-import.js';
 
 export async function downloadReport(notify, name, headers, rows) {
   try { await exportExcel(name, headers, rows); notify("Звіт завантажено"); }
@@ -16,11 +17,6 @@ export async function downloadReport(notify, name, headers, rows) {
 export default function CodeInventory(props) {
   if (props.live) return <LiveCodeInventory {...props} />;
   return <LocalCodeInventory {...props} />;
-}
-
-function parsedCodes(raw) {
-  return importCsv(raw).flatMap(row => row.length === 1 ? row[0].split(/\s+/) : [row[0]])
-    .filter(code => code && !/^(?:code|promocode|promo_code|voucher|промокод|код|ваучер)$/i.test(code));
 }
 
 function LocalCodeInventory({ data, bot, scope, change, notify, rewardPeriod, title }) {
@@ -42,7 +38,7 @@ function LocalCodeInventory({ data, bot, scope, change, notify, rewardPeriod, ti
       added = additions.length;
       return added ? { ...state, codes: [...state.codes, ...additions] } : state;
     }, "Імпортовано ваучери · " + scopeName);
-    return { added };
+    return { added, skipped: values.length - added };
   }
   function remove() {
     change(state => ({ ...state, codes: state.codes.filter(code => code.botId !== bot.id || code.scope !== scope || code.usedBy) }),
@@ -69,8 +65,8 @@ function LiveCodeInventory({ bot, scope, kind, rewardPeriod, title, notify }) {
   function changeFilter(values) {
     setFilters(previous => ({ ...previous, page: 1, ...values }));
   }
-  async function add(codes) {
-    const result = await voucherApi.add(bot.id, type, scope, codes);
+  async function add(codes, moveUnused) {
+    const result = await voucherApi.add(bot.id, type, scope, codes, moveUnused);
     reload();
     return result;
   }
@@ -91,6 +87,7 @@ function Inventory({ title, notify, codes, available, used, add, remove, archive
   const [confirm, setConfirm] = useState(false);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState('');
+  const [receipt, setReceipt] = useState(null);
   const filtered = remote ? codes : codes.filter(code => code.code.toLowerCase().includes(query.toLowerCase()) &&
     (filter === 'all' || code.used === (filter === 'used')));
   async function mutate(operation) {
@@ -101,14 +98,11 @@ function Inventory({ title, notify, codes, available, used, add, remove, archive
     catch (error) { setFailure(error.message); }
     finally { setPending(false); }
   }
-  function submit(raw) {
-    const values = parsedCodes(raw);
-    if (!values.length) { notify('Нових кодів немає'); return; }
-    return mutate(async () => {
-      const { added } = await add(values);
-      if (added) setText('');
-      notify(added ? t('Додано кодів: ') + added : 'Нових кодів немає');
-    });
+  async function submit(values, moveUnused = false) {
+    if (!values.length) throw new Error('Не знайдено жодного коду для імпорту.');
+    const result = await add(values, moveUnused);
+    setReceipt({ ...result, moved: result.moved ?? 0, codes: result.transferable ? values : [] });
+    if (result.added || result.moved) setText('');
   }
   return <section className="panel inventory">
     <PanelHeader title={title || t("Ваучери")} detail={available === undefined ? undefined : number(available) + t(" доступно · ") + number(used) + t(" видано")}>
@@ -119,19 +113,38 @@ function Inventory({ title, notify, codes, available, used, add, remove, archive
     </PanelHeader>
     {failure && <p className="panel-inset" role="alert">{t(failure)}</p>}
     <div className="inventory-form">
-      <form className="inline-input" onSubmit={e => { e.preventDefault(); void submit(text); }}>
+      <form className="inline-input" onSubmit={e => {
+        e.preventDefault();
+        void mutate(() => { setReceipt(null); return submit(parseVoucherCodes(text)); });
+      }}>
         <Field label={t('Вставити коди')}>
           <input name="codes" placeholder={t('Вставте коди через пробіл')} value={text} onChange={event => setText(event.target.value)} />
         </Field>
         <Button type="submit" variant="primary" icon={Plus} disabled={!text.trim() || pending || (remote && !remote.data)}>{t('Додати коди')}</Button>
       </form>
       <label className="upload-button"><FileUp size={17} /> {t("Імпорт CSV")}<input type="file" disabled={pending || (remote && !remote.data)}
-        accept=".csv,.txt,text/csv,text/plain" onChange={async event => {
+        accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" onChange={event => {
         const field = event.currentTarget, file = field.files[0];
-        if (file) { try { await submit(await file.text()); } catch { notify("Не вдалося прочитати CSV"); } }
         field.value = '';
+        if (file) void mutate(async () => {
+          setReceipt(null);
+          const buffer = await file.arrayBuffer().catch(() => { throw new Error('Не вдалося прочитати CSV'); });
+          await submit(parseVoucherCodes(decodeVoucherFile(buffer), { file: true }));
+        });
       }} /></label>
       <IconButton icon={Trash2} label={t("Видалити доступні ваучери")} onClick={() => setConfirm(true)} disabled={!available || pending} />
+    </div>
+    <div className={receipt ? 'panel-inset stack tight' : undefined}>
+      <div role="status">{receipt && <>
+        {t('Додано {added} · Перенесено {moved} · Пропущено {skipped}', {
+          added: number(receipt.added), moved: number(receipt.moved), skipped: number(receipt.skipped),
+        })}
+        {receipt.issued > 0 && <> · {t('Уже видано: {count}', { count: number(receipt.issued) })}</>}
+      </>}</div>
+      {receipt?.transferable > 0 && <div className="row-actions">
+        <span>{t('Невиданих кодів в інших запасах: {count}', { count: number(receipt.transferable) })}</span>
+        <Button disabled={pending} onClick={() => mutate(() => submit(receipt.codes, true))}>{t('Перенести сюди')}</Button>
+      </div>}
     </div>
     {(remote || codes.length > 0) && <div className="table-filters">
       <label className="search-field"><Search size={17} /><input type="search" maxLength={128} aria-label={t("Пошук ваучера")}
