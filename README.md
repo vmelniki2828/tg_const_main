@@ -56,6 +56,29 @@ git pull && ./deploy.sh
 
 ## 📖 Документация
 
+### Реферальні посилання ApproverBot
+
+Backend читає налаштування з оточення. У Docker Compose їх можна покласти у
+`backend/.auth.env`.
+
+```dotenv
+APPROVER_MCP_URL=https://approverbot-backend.titanteam.org/mcp/technical/
+APPROVER_MCP_KEY=
+APPROVER_MCP_CHANNELS={"-1001234567890":"Бренд"}
+BRANDBOT_PUBLIC_URL=https://brandbot.titanteam.org
+```
+
+В ApproverBot видайте окремий технічний ключ із правами `referral_links_list`
+і `referral_link_get` лише для відповідних каналів. Пошук за назвою кампанії або
+промо потребує версії MCP із підтримкою параметра `q`. Старіша версія MCP
+підтримує пошук за описом і URL у доступних сторінках каталогу.
+
+У Brandbot відкрийте URL-кнопку конструктора й виберіть посилання з ApproverBot.
+Опублікуйте сценарій, щоб бот використав керовану адресу. Опублікована URL-кнопка
+переадресовує на актуальну адресу з кешу MongoDB. Синхронізація перевіряє активні
+прив’язки приблизно кожні десять хвилин. Зміни URL у вже надісланих повідомленнях
+працюють для кнопок із керованою адресою.
+
 - `QUICK_START.md` - быстрый старт
 - `DEPLOYMENT_GUIDE.md` - подробное руководство
 - `DEPLOYMENT_SUMMARY.md` - сводка исправлений

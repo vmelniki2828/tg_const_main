@@ -504,6 +504,20 @@ dialog::backdrop { background: #111d38a0; backdrop-filter: blur(3px); overflow: 
 .choice-list { display: grid; gap: 4px; padding: 7px 15px 15px; }
 .choice-list strong { flex: 1; }
 .search-dialog .choice-list { padding: 9px 0 0; }
+.referral-binding, .referral-picker, .referral-picker form { display: grid; gap: .75rem; }
+.referral-selected { display: flex; align-items: center; gap: .45rem; min-width: 0; overflow-wrap: anywhere; }
+.referral-selected svg { flex: none; }
+.referral-parameter { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; gap: .4rem; }
+.referral-parameter .field { min-width: 0; }
+.referral-parameters { display: grid; gap: .55rem; }
+.referral-options { list-style: none; padding: 0; margin: 0; display: grid; gap: .4rem; }
+.referral-options button {
+  display: grid; gap: .2rem; text-align: start; width: 100%; min-height: 3rem; overflow-wrap: anywhere;
+  border: 1px solid var(--border); background: #fff; color: inherit; border-radius: 8px; padding: .55rem .7rem;
+}
+.referral-options button:is(:hover, :focus-visible) { border-color: var(--primary); background: #f4f7ff; }
+.referral-options small { color: var(--muted); }
+.referral-preview-link { justify-self: start; gap: .35rem; }
 .detail-list > div { display: flex; align-items: center; justify-content: space-between; gap: 9px; padding: 10px 0; border-bottom: 1px solid #edf1f7; }
 .detail-list span { color: var(--muted); }
 .error { color: #a32343; background: #fff0f3; padding: 8px; border-radius: 7px; }

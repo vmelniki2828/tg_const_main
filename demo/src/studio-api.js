@@ -90,6 +90,15 @@ export function createStudioApi(fetcher = fetch) {
     results(id, blockId, page, signal) {
       return request(botPath(id) + '/results/' + encodeURIComponent(blockId) + '?' + new URLSearchParams({ page }), { signal });
     },
+    referralChannels(signal) {
+      return request('/studio/referrals/channels', { signal });
+    },
+    searchReferrals(json, signal) {
+      return request('/studio/referrals/search', { method: 'POST', json, signal });
+    },
+    referralReference(chatId, linkId, signal) {
+      return request('/studio/referrals/reference?' + new URLSearchParams({ chatId, linkId }), { signal });
+    },
     async upload(file) {
       const body = new FormData();
       body.append('media', file);

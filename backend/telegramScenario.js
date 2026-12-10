@@ -68,7 +68,7 @@ function createStudioRuntime(studio, keyboardRules, messageParts) {
     if (action === 'transition' || action === 'disabled') {
       return { callback_data: callbackData(action === 'disabled' ? { type: 'disabled' } : descriptor) };
     }
-    if (action === 'url') return { url: buttonUrl(button) };
+    if (action === 'url') return { url: button.referral?.redirectUrl || buttonUrl(button) };
     if (action === 'web_app') return { web_app: { url: buttonUrl(button) } };
     if (action === 'copy_text') return { copy_text: { text: button.value } };
     if (action === 'login_url') {

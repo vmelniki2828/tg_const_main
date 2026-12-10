@@ -7,6 +7,8 @@ const snapshotLimit = 2 * 1024 * 1024;
 const versionLimit = 4 * 1024 * 1024;
 const idPattern = /^[a-z0-9_.-]{1,128}$/i;
 const filePattern = /^[a-z0-9][a-z0-9_.-]{0,250}$/i;
+const referralChannelPattern = /^-?[1-9][0-9]{0,18}$/;
+const referralIdPattern = /^[1-9][0-9]{0,18}$/;
 
 function studioError(status, message, blockId) {
   return Object.assign(new Error(message), { status, blockId });
@@ -104,12 +106,26 @@ function draftButton(value) {
     ...(action === undefined ? {} : { action }),
     ...(placement === undefined ? {} : { placement }),
     ...(style === undefined ? {} : { style }),
+    ...(action === 'url' && source.referral != null && { referral: draftReferral(source.referral) }),
     icon_custom_emoji_id: text(source.icon_custom_emoji_id, 24),
     value: text(source.value, 256), query: text(source.query, 256),
     forwardText: text(source.forwardText, 256), loginBot: text(source.loginBot, 32),
     requestWriteAccess: source.requestWriteAccess === true,
     chatTypes: optionsRecord(source.chatTypes, chatOptions),
   };
+}
+
+function draftReferral(value) {
+  const source = record(value);
+  const chatId = text(source.chatId, 20);
+  const linkId = text(source.linkId, 19);
+  const parameters = array(source.parameters ?? []);
+  if (!referralChannelPattern.test(chatId) || !referralIdPattern.test(linkId) || parameters.length > 20) invalid();
+  return { chatId, linkId, name: text(source.name, 500), replace: source.replace === true,
+    parameters: parameters.map(row => {
+      const item = record(row);
+      return { key: text(item.key, 64), value: text(item.value, 512) };
+    }) };
 }
 
 function draftQuestion(value) {
@@ -305,4 +321,5 @@ function storedVersions(versions) {
   return versions.slice(first);
 }
 
-module.exports = { metadata, studioBot, readDraft, toEditorState, storedVersions, studioError, preserveLegacyDirectLinks };
+module.exports = { metadata, studioBot, readDraft, toEditorState, storedVersions, studioError, preserveLegacyDirectLinks,
+  referralChannelPattern, referralIdPattern };

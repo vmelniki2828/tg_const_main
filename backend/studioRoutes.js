@@ -32,7 +32,7 @@ async function verifyPublishedMedia(blocks, uploadsDir) {
   }
 }
 
-function createStudioRouter({ Bot, reloadBot, uploadsDir }) {
+function createStudioRouter({ Bot, reloadBot, uploadsDir, referrals }) {
   const router = express.Router();
   const reloads = new Map();
 
@@ -80,6 +80,22 @@ function createStudioRouter({ Bot, reloadBot, uploadsDir }) {
     });
   }
 
+  router.get('/referrals/channels', (req, res) => {
+    const approver = referrals?.approver;
+    res.json({ configured: Boolean(approver?.configured), channels: approver?.configured ? approver.channels : [] });
+  });
+
+  router.post('/referrals/search', route(async (req, res) => {
+    if (!referrals?.approver.configured) throw studioError(409, 'Підключення до ApproverBot ще не налаштовано.');
+    const { chatId, q = '', cursor } = req.body ?? {};
+    res.json(await referrals.approver.search(chatId, q, cursor));
+  }));
+
+  router.get('/referrals/reference', route(async (req, res) => {
+    if (!referrals) throw studioError(409, 'Підключення до ApproverBot ще не налаштовано.');
+    res.json(await referrals.reference({ chatId: req.query.chatId, linkId: req.query.linkId }));
+  }));
+
   router.get('/bots', route(async (req, res) => {
     const docs = await Bot.aggregate([
       { $sort: { _id: 1 } },
@@ -106,9 +122,12 @@ function createStudioRouter({ Bot, reloadBot, uploadsDir }) {
     catch (error) { throw studioError(422, error.message, error.blockId); }
     await verifyPublishedMedia(plan.published, uploadsDir);
     const { published, legacyDirectIds } = preserveLegacyDirectLinks(bot, plan.published, !doc.editorState?.studio);
+    const referralRoutes = referrals ? await referrals.prepare(doc.id, published, doc.editorState?.studio?.referralRoutes) : [];
     const versions = [...plan.versions.slice(0, -1), { ...plan.versions.at(-1), blocks: published }];
+    const editorState = toEditorState(published, doc.editorState, plan.revision, legacyDirectIds);
+    if (referralRoutes.length) editorState.studio.referralRoutes = referralRoutes;
     const saved = await update(doc, revision, {
-      editorState: toEditorState(published, doc.editorState, plan.revision, legacyDirectIds),
+      editorState,
       studioDraft: { blocks: bot.blocks, archivedCampaigns: bot.archivedCampaigns },
       studioVersions: storedVersions(versions),
       updatedAt: new Date(),

@@ -121,6 +121,12 @@ const adminAuth = createAdminAuth({ AdminAccount,
   secureCookies: process.env.AUTH_COOKIE_SECURE === undefined ? process.env.NODE_ENV === 'production' :
     process.env.AUTH_COOKIE_SECURE === 'true'
 });
+const { createApproverReferrals } = require('./approverReferrals');
+const { createStudioReferralLinks } = require('./studioReferralLinks');
+const referrals = createStudioReferralLinks({ Bot, database: () => mongoose.connection.db,
+  approver: createApproverReferrals() });
+let stopReferralSync;
+app.get('/api/referrals/r/:botId/:key', referrals.redirect);
 adminAuth.install(app);
 app.use(express.json({ limit: '100mb' }));
 app.use(express.urlencoded({ limit: '100mb', extended: true }));
@@ -1959,6 +1965,7 @@ app.use('/api/studio/vouchers', createAdminVoucherRouter({ Bot, LoyaltyConfig, L
 app.get('/api/studio/bots/:id/results/:blockId', createStudioResults({ Bot, User, QuizStats, TriviaStats, PromoCode }));
 app.use('/api/studio', createStudioRouter({
   Bot,
+  referrals,
   uploadsDir: path.join(__dirname, 'uploads'),
   reloadBot: id => serializeBot(id, async () => {
     const bot = await Bot.findOne({ id, isActive: true }).select('id');
@@ -3455,6 +3462,7 @@ async function shutdownServer(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   stopOverviewReports?.();
+  stopReferralSync?.();
   console.log('Received ' + signal + ', shutting down...');
   await loyaltyJobs.recover();
   await Promise.all([...activeProcesses.keys()].map(botId => stopBot(botId, { deactivate: false })));
@@ -4247,6 +4255,7 @@ app.listen(PORT, HOST, async () => {
   
   await loyaltyJobs.recover();
   stopOverviewReports = overviewReports.start();
+  stopReferralSync = referrals.start();
   console.log('✅ MongoDB connection confirmed, starting initialization...');
   
   // Загружаем активные боты из MongoDB

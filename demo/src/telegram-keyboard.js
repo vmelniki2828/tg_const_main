@@ -1,4 +1,5 @@
 import { webUrl } from './web-url.js';
+import { buildReferralUrl } from './referral-url.js';
 
 export const buttonStyles = {
   '': 'Колір Telegram',
@@ -50,6 +51,9 @@ export function keyboardColumns(block, placement) {
 }
 
 export function buttonUrl(button) {
+  if (buttonAction(button) === 'url' && button.referral) {
+    return buildReferralUrl(button.url, button.referral.parameters, button.referral.replace);
+  }
   const web = webUrl(button.url);
   if (buttonAction(button) !== 'url') return web.startsWith('https://') ? web : '';
   if (web) return web;

@@ -14,6 +14,9 @@ const { AdminAccount } = require('../adminModels');
 const { hashPassword } = require('../adminPasswords');
 const { createAdminAuth } = require('../adminAuth');
 const { createStudioRouter } = require('../studioRoutes');
+const { createApproverReferrals } = require('../approverReferrals');
+const { createStudioReferralLinks } = require('../studioReferralLinks');
+const { createStudioRuntime } = require('../telegramScenario');
 const { createStudioResults } = require('../studioResults');
 const { createAdminReportRouter } = require('../adminReportRoutes');
 const { createOverviewReports } = require('../overviewReports');
@@ -28,6 +31,29 @@ const filename = 'media-10000-1.png';
 const restarts = [];
 let previewsRendered = 0;
 let mongo, server, uploadsDir, base;
+let referrals, referralUrl, referralNow;
+const referralRequests = [];
+const referralChannel = '-100123';
+
+async function mockApprover(endpoint, request) {
+  assert.equal(endpoint.hostname, 'approver.example.test');
+  assert.equal(request.headers.authorization, 'Bearer local-approver-test-key');
+  const rpc = JSON.parse(request.body);
+  if (rpc.method === 'notifications/initialized') return new Response(null, { status: 202 });
+  let result;
+  if (rpc.method === 'initialize') result = { protocolVersion: '2025-03-26' };
+  else if (rpc.method === 'tools/list') result = { tools: [{
+    name: 'referral_links_list', inputSchema: { properties: { q: { type: 'string' } } },
+  }] };
+  else {
+    assert.equal(rpc.params.arguments.chat_id, referralChannel);
+    referralRequests.push(rpc.params);
+    const item = { chat_id: referralChannel, referral_link_id: '42', name: 'Weekly Bonus', url: referralUrl };
+    const data = rpc.params.name === 'referral_links_list' ? { items: [item], next_after_id: null } : item;
+    result = { structuredContent: data };
+  }
+  return Response.json({ jsonrpc: '2.0', id: rpc.id, result });
+}
 
 function scenario() {
   return {
@@ -51,6 +77,11 @@ before(async () => {
   uploadsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'brandbot-studio-'));
   await fs.writeFile(path.join(uploadsDir, filename), 'a');
   const app = express();
+  const approver = createApproverReferrals({ endpoint: 'https://approver.example.test/mcp/technical/',
+    key: 'local-approver-test-key', channels: new Map([[referralChannel, 'Test brand']]), fetcher: mockApprover });
+  referrals = createStudioReferralLinks({ Bot, database: () => mongoose.connection.db, approver,
+    publicUrl: 'https://brandbot.example.test', now: () => referralNow });
+  app.get('/api/referrals/r/:botId/:key', referrals.redirect);
   createAdminAuth({ AdminAccount, store: new session.MemoryStore(), secret: 'studio-test-only-session-secret-long-enough',
     allowedOrigins: [origin], secureCookies: false }).install(app);
   app.use(express.json());
@@ -61,7 +92,7 @@ before(async () => {
   app.use('/api/studio/reports', createAdminReportRouter(models));
   app.use('/api/studio/vouchers', createAdminVoucherRouter(models));
   app.get('/api/studio/bots/:id/results/:blockId', createStudioResults({ Bot, User, QuizStats, TriviaStats, PromoCode }));
-  app.use('/api/studio', createStudioRouter({ Bot, uploadsDir, reloadBot: id => restarts.push(id) }));
+  app.use('/api/studio', createStudioRouter({ Bot, uploadsDir, referrals, reloadBot: id => restarts.push(id) }));
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   base = 'http://127.0.0.1:' + server.address().port;
@@ -79,7 +110,11 @@ after(async () => {
 
 beforeEach(async () => {
   restarts.length = 0;
+  referralRequests.length = 0;
+  referralNow = Date.now();
+  referralUrl = 'https://campaign.example.test/go?ref=original&sig=a%20b#offer';
   await Promise.all([Bot.deleteMany({}), QuizStats.deleteMany({})]);
+  await mongoose.connection.db.collection('studioReferralUrls').deleteMany({});
   await Bot.create({ id: 'bot', name: 'Example', token: fakeToken, isActive: true, editorState: scenario() });
 });
 
@@ -99,6 +134,58 @@ async function login() {
   assert.equal(result.status, 200);
   return { cookie: result.cookie, csrf: result.data.csrfToken };
 }
+
+test('ApproverBot lookup, publish and sync keep the same URL button target without restarting the bot', async () => {
+  const searchPath = '/api/studio/referrals/search';
+  const body = { chatId: referralChannel, q: 'Weekly' };
+  assert.equal((await request(searchPath, { method: 'POST', body })).status, 401);
+  const auth = await login();
+  assert.equal((await request(searchPath, { auth, method: 'POST', body: { ...body, chatId: '-100999' } })).status, 403);
+  const found = await request(searchPath, { auth, method: 'POST', body });
+  assert.equal(found.status, 200);
+  assert.equal(referralRequests[0].arguments.q, 'Weekly');
+  assert.equal(found.data.items[0].url, referralUrl);
+
+  const current = await request(botPath, { auth });
+  const blocks = current.data.bot.blocks;
+  blocks[0].buttons.push({ id: 'weekly-offer', label: 'Weekly offer', action: 'url', url: referralUrl,
+    referral: { chatId: referralChannel, linkId: '42', name: 'Weekly Bonus', redirectUrl: 'https://untrusted.example.test',
+      parameters: [{ key: 'ref', value: 'keep-existing' }, { key: 'utm_source', value: 'telegram' }] } });
+  const saved = await request(botPath + '/draft', { auth, method: 'PUT', body: { revision: current.data.revision, blocks } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.bot.blocks[0].buttons.at(-1).referral.redirectUrl, undefined);
+  const published = await request(botPath + '/publish', { auth, method: 'POST', body: { revision: saved.data.revision } });
+  assert.equal(published.status, 200, JSON.stringify(published.data));
+  const [{ redirectUrl }] = published.data.bot.published[0].buttons.filter(button => button.referral).map(button => button.referral);
+  const [keyboard, { messageParts }] = await Promise.all([
+    import('../../demo/src/telegram-keyboard.js'), import('../../demo/src/message-format.js'),
+  ]);
+  const runtime = createStudioRuntime({ revision: published.data.bot.revision, blocks: published.data.bot.published }, keyboard, messageParts);
+  assert.equal(runtime.keyboard(runtime.block('start')).inlineKeyboard.flat().find(button => button.text === 'Weekly offer').url,
+    redirectUrl);
+  const getRedirect = () => fetch(base + new URL(redirectUrl).pathname + '?ref=untrusted', { redirect: 'manual' });
+  const first = await getRedirect();
+  assert.equal(first.status, 302);
+  assert.equal(first.headers.get('cache-control'), 'no-store');
+  assert.equal(first.headers.get('location'), 'https://campaign.example.test/go?ref=original&sig=a%20b&utm_source=telegram#offer');
+
+  const restartCount = restarts.length;
+  referralNow += 11 * 60 * 1000;
+  referralUrl = 'https://new.example.test/go?ref=rotated';
+  const stop = referrals.start();
+  try {
+    for (let attempt = 0; attempt < 35; attempt++) {
+      if ((await getRedirect()).headers.get('location')?.includes('new.example.test')) break;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.equal((await getRedirect()).headers.get('location'), 'https://new.example.test/go?ref=rotated&utm_source=telegram');
+    assert.equal(restarts.length, restartCount);
+  } finally {
+    stop();
+  }
+  await Bot.updateOne({ id: 'bot' }, { $set: { isActive: false } });
+  assert.equal((await getRedirect()).status, 404);
+});
 
 test('live voucher top-ups are additive and pool deletion preserves issued codes and other campaigns', async () => {
   const overview = '/api/studio/vouchers/bot';

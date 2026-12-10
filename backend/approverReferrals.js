@@ -1,0 +1,132 @@
+const { studioError, referralChannelPattern, referralIdPattern } = require('./studioScenario');
+
+const defaultEndpoint = 'https://approverbot-backend.titanteam.org/mcp/technical/';
+
+function readChannels(raw) {
+  if (!raw) return new Map();
+  const entries = JSON.parse(raw);
+  if (!entries || typeof entries !== 'object' || Array.isArray(entries)
+    || Object.entries(entries).some(([id, name]) => !referralChannelPattern.test(id) || typeof name !== 'string' || !name.trim())) {
+    throw new Error('APPROVER_MCP_CHANNELS must map channel IDs to names');
+  }
+  return new Map(Object.entries(entries));
+}
+
+function createApproverReferrals({ endpoint = process.env.APPROVER_MCP_URL || defaultEndpoint,
+  key = process.env.APPROVER_MCP_KEY, channels = readChannels(process.env.APPROVER_MCP_CHANNELS),
+  fetcher = fetch } = {}) {
+  const url = new URL(endpoint);
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    throw new Error('APPROVER_MCP_URL must be an HTTPS endpoint');
+  }
+  const configured = Boolean(key && channels.size);
+  let protocol = '2025-03-26';
+  let sessionId;
+  let initialization;
+  let discovery;
+  let id = 0;
+
+  async function rpc(method, params, notification = false) {
+    const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream',
+      authorization: 'Bearer ' + key, 'mcp-protocol-version': protocol };
+    if (sessionId) headers['mcp-session-id'] = sessionId;
+    const requestId = notification ? undefined : ++id;
+    const response = await fetcher(url, { method: 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(8000),
+      body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }) });
+    if (!response.ok) throw studioError(response.status === 429 ? 429 : 503, 'ApproverBot тимчасово недоступний. Спробуйте ще раз.');
+    if (method === 'initialize') sessionId = response.headers.get('mcp-session-id');
+    if (notification) return undefined;
+    const reply = await response.json();
+    if (reply?.id !== requestId || !reply.result || reply.error) {
+      throw studioError(503, 'ApproverBot не повернув результат запиту.');
+    }
+    return reply.result;
+  }
+
+  function ready() {
+    if (!configured) throw studioError(409, 'Підключення до ApproverBot ще не налаштовано.');
+    initialization ??= (async () => {
+      const result = await rpc('initialize', { protocolVersion: protocol, capabilities: {},
+        clientInfo: { name: 'Brandbot', version: '1.0.0' } });
+      if (typeof result.protocolVersion !== 'string') throw studioError(503, 'ApproverBot не підтвердив протокол MCP.');
+      protocol = result.protocolVersion;
+      await rpc('notifications/initialized', {}, true);
+    })().catch(error => {
+      initialization = undefined;
+      sessionId = undefined;
+      throw error;
+    });
+    return initialization;
+  }
+
+  async function call(name, args) {
+    await ready();
+    const result = await rpc('tools/call', { name, arguments: args });
+    if (result.isError) {
+      let code;
+      try { code = JSON.parse(result.content?.[0]?.text).code; } catch { /* Provider did not return a structured error. */ }
+      if (code === 'not_found') throw studioError(404, 'Реферальне посилання більше недоступне в ApproverBot.');
+      if (code === 'forbidden') throw studioError(403, 'Доступ до посилання ApproverBot обмежено.');
+      throw studioError(503, 'Не вдалося отримати посилання з ApproverBot.');
+    }
+    if (!result.structuredContent) throw studioError(503, 'ApproverBot повернув некоректні дані посилання.');
+    return result.structuredContent;
+  }
+
+  function requireChannel(chatId) {
+    if (!channels.has(chatId)) throw studioError(403, 'Цей канал ApproverBot недоступний.');
+  }
+
+  async function supportsSearch() {
+    discovery ??= (async () => {
+      await ready();
+      const result = await rpc('tools/list', {});
+      return Boolean(result.tools?.find(tool => tool.name === 'referral_links_list')?.inputSchema?.properties?.q);
+    })().catch(error => { discovery = undefined; throw error; });
+    return discovery;
+  }
+
+  function item(row, chatId) {
+    if (row?.chat_id !== chatId || typeof row.referral_link_id !== 'string' || !referralIdPattern.test(row.referral_link_id)) {
+      throw studioError(503, 'ApproverBot повернув некоректні дані посилання.');
+    }
+    return { chatId, linkId: row.referral_link_id,
+      name: String(row.name || row.description || row.referral_link_id).slice(0, 500),
+      description: String(row.description || '').slice(0, 500), url: row.url };
+  }
+
+  return {
+    configured,
+    channels: [...channels].map(([id, name]) => ({ id, name })),
+    allows: chatId => channels.has(chatId),
+    async search(chatId, query, cursor) {
+      requireChannel(chatId);
+      if (typeof query !== 'string' || query.length > 200
+        || (cursor !== undefined && (typeof cursor !== 'string' || !referralIdPattern.test(cursor)))) {
+        throw studioError(400, 'Некоректні параметри пошуку.');
+      }
+      const exactSearch = !query || await supportsSearch();
+      const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+      let nextCursor = cursor;
+      for (let page = 0; page < 3; page++) {
+        const result = await call('referral_links_list', { chat_id: chatId, limit: 25,
+          ...(nextCursor && { after_id: nextCursor }), ...(query && exactSearch && { q: query }) });
+        const rows = result.items.map(row => item(row, chatId));
+        nextCursor = result.next_after_id;
+        const items = exactSearch ? rows : rows.filter(row =>
+          terms.every(term => [row.name, row.description, row.url].some(value => String(value).toLowerCase().includes(term))));
+        if (items.length || !nextCursor) return { items, nextCursor };
+      }
+      return { items: [], nextCursor };
+    },
+    async get(chatId, id) {
+      requireChannel(chatId);
+      if (typeof id !== 'string' || !referralIdPattern.test(id)) throw studioError(400, 'Некоректний ID посилання.');
+      const link = item(await call('referral_link_get', { chat_id: chatId, referral_link_id: id }), chatId);
+      if (link.linkId !== id) throw studioError(503, 'ApproverBot повернув інше посилання.');
+      return link;
+    },
+  };
+}
+
+module.exports = { createApproverReferrals };

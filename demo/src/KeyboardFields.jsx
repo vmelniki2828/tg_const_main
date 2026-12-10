@@ -6,6 +6,8 @@ import { archivedCampaign } from './campaign-archive.js';
 import { t } from './i18n.js';
 import { availableActions, buttonAction, buttonActions, buttonPlacement, buttonStyles, chatTypes, keyboardColumns, keyboardLabels } from './telegram-keyboard.js';
 import { Button, Field, IconButton } from './ui';
+import { productionStudio } from './workspace-mode';
+import ReferralFields from './ReferralFields';
 
 const replyOptions = {
   is_persistent: 'Завжди показувати клавіатуру',
@@ -41,6 +43,7 @@ function ButtonFields({ block, button, index, blocks, bot, update, remove, move,
       action: value,
       target: value === 'url' ? 'url' : '',
       url: urlAction && ['url', 'web_app', 'login_url'].includes(value) ? button.url : '',
+      ...(value !== 'url' && { referral: null }),
     };
     if (value === 'url') patch.placement = 'inline';
     update(patch);
@@ -48,7 +51,7 @@ function ButtonFields({ block, button, index, blocks, bot, update, remove, move,
 
   function changePlacement(value) {
     const patch = { placement: value };
-    if (!availableActions(value).includes(action)) Object.assign(patch, { action: 'transition', target: '', url: '' });
+    if (!availableActions(value).includes(action)) Object.assign(patch, { action: 'transition', target: '', url: '', referral: null });
     update(patch);
   }
 
@@ -84,7 +87,8 @@ function ButtonFields({ block, button, index, blocks, bot, update, remove, move,
           <ScenarioTargetOptions blocks={blocks} bot={bot} source={block.id} value={button.target} />
         </select>
       </Field>}
-      {urlAction && <Field label={t('Посилання')} help={t(action === 'url' ? 'Підтримуються URL з http://, https:// і tg://.' : 'Потрібне посилання HTTPS.')}>
+      {action === 'url' && productionStudio && <ReferralFields button={button} update={update} open={open} />}
+      {urlAction && !(action === 'url' && productionStudio) && <Field label={t('Посилання')} help={t(action === 'url' ? 'Підтримуються URL з http://, https:// і tg://.' : 'Потрібне посилання HTTPS.')}>
         <input type="url" placeholder="https://example.com" value={button.url || ''} onChange={event => update({ url: event.target.value })} />
       </Field>}
       {action === 'copy_text' && <Field label={t('Текст для копіювання')}>
