@@ -13,7 +13,7 @@ import KeyboardFields, { ScenarioTargetOptions } from './KeyboardFields';
 import { ChatButton, ChatKeyboard } from './ChatKeyboard';
 import { buttonAction, buttonPlacement, keyboardColumns } from './telegram-keyboard.js';
 import { messagePlainText } from './message-format.js';
-import { arrangeBlocks, suggestCompactLayout } from './arrange-flow';
+import { requestFlowWork } from './flow-worker-client';
 import { attachmentsOf as attachments } from './flow-content';
 import { moveNode } from './flow-geometry';
 import { activeScenario, canArchiveBlock } from './campaign-archive.js';
@@ -272,9 +272,33 @@ export default function Builder({
   const [publicationError, setPublicationError] = useState(null);
   const selectionToggle = useRef(null);
   const [add, setAdd] = useState(null);
-  const [layoutPreview, setLayoutPreview] = useState(() => suggestCompactLayout(blocks));
+  const [layoutPreview, setLayoutPreview] = useState(null);
   const [previousLayout, setPreviousLayout] = useState(null);
   const [layoutVersion, setLayoutVersion] = useState(0);
+  const initialLayout = useRef(blocks);
+  const layoutJob = useRef(null);
+  const displayed = useMemo(() => layoutPreview ? withLayout(blocks, layoutPreview) : blocks, [blocks, layoutPreview]);
+
+  function requestLayout(task, items) {
+    layoutJob.current?.();
+    let active = true;
+    const apply = layout => {
+      if (!active || !layout) return;
+      setLayoutPreview(layout);
+      setLayoutVersion(version => version + 1);
+    };
+    const cancel = requestFlowWork(task, items, apply, () => {
+      void import('./arrange-flow').then(module => {
+        if (active) apply(task === 'suggest' ? module.suggestCompactLayout(items) : module.arrangeBlocks(items));
+      }).catch(error => console.warn('Unable to arrange flow blocks', error));
+    });
+    layoutJob.current = () => { active = false; cancel(); };
+  }
+
+  useEffect(() => {
+    if (initialLayout.current === blocks) requestLayout('suggest', blocks);
+    return () => layoutJob.current?.();
+  }, [blocks]);
   if (!bot) return <><PageHeader title={t("Конструктор")} /><Empty title={t("Створіть бота, щоб додати сценарій")} /></>;
   const selectedNode = blocks.find(block => block.id === selected) || blocks.find(block => block.type === 'start') || blocks[0];
   const selectedBlock = draft.find(block => block.id === selectedNode?.id);
@@ -350,13 +374,18 @@ export default function Builder({
   function edit(id, patch) {
     update(bot.id, current => ({ blocks: current.blocks.map(block => block.id === id ? { ...block, ...patch } : block) }));
   }
-  const withLayout = (nodes, layout) => nodes.map(block => layout.has(block.id) ? { ...block, ...layout.get(block.id) } : block);
+  function withLayout(nodes, layout) {
+    return nodes.map(block => layout.has(block.id) ? { ...block, ...layout.get(block.id) } : block);
+  }
   function moveBlock(id, position) {
     if (layoutPreview) setLayoutPreview(current => new Map(current).set(id, position));
     else edit(id, position);
   }
   function changeLayout(action) {
-    if (action === 'preview') setLayoutPreview(arrangeBlocks(blocks));
+    if (action === 'preview') {
+      requestLayout('arrange', blocks);
+      return;
+    }
     if (action === 'apply') {
       setPreviousLayout(new Map(blocks.map(({ id, x, y }) => [id, { x, y }])));
       update(bot.id, { blocks: withLayout(draft, layoutPreview) });
@@ -393,7 +422,7 @@ export default function Builder({
   const linked = window.location.origin + import.meta.env.BASE_URL + '#preview/' + bot.id + '?' +
     new URLSearchParams({ start: source + ':' + publishedTarget });
   return <>
-    <FlowCanvas blocks={layoutPreview ? withLayout(blocks, layoutPreview) : blocks}
+    <FlowCanvas blocks={displayed}
       selected={selectedBlock?.id} select={setSelected} move={moveBlock} add={setAdd}
       layoutPreview={Boolean(layoutPreview)} canRestoreLayout={Boolean(previousLayout)}
       layoutVersion={layoutVersion} changeLayout={changeLayout} selection={selection} publicationError={publicationError}

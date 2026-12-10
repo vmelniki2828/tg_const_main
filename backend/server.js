@@ -1948,6 +1948,8 @@ const { createStudioResults } = require('./studioResults');
 const { createStudioLoyaltyRouter } = require('./studioLoyalty');
 const { createAdminVoucherRouter } = require('./adminVoucherRoutes');
 const { createAdminReportRouter } = require('./adminReportRoutes');
+const { createStudioPreviews } = require('./studioPreviews');
+app.get('/api/studio/media/preview/:file', createStudioPreviews(path.join(__dirname, 'uploads')));
 const { createOverviewReports } = require('./overviewReports');
 const overviewReports = createOverviewReports(() => mongoose.connection.db);
 let stopOverviewReports;

@@ -6,6 +6,7 @@ import { availableBlockPosition, canvasGesture, clampZoom, flowBounds, moveNode,
   nodeHeader, nodeLink, nodeLinkInset, nodePreview, nodeSummary, nodeWidth, zoomAround } from './flow-geometry';
 import { connectedGroups, flowLinks } from './flow-links';
 import { flowConnections, flowPaths, loadFlowRouter, routeFlowLinks } from './flow-routing';
+import { requestFlowWork } from './flow-worker-client';
 import { blockAttachments, blockSummaryText } from './flow-content';
 import FlowBlockList from './FlowBlockList';
 import { BlockCheckbox, BlockSelectionBar } from './BlockSelection';
@@ -51,7 +52,7 @@ function Node({ block, point, selected, positions, incoming, select, jump, move,
       <strong>{block.title || t("Блок без назви")}</strong><span>{blockSummaryText(block) || t("Порожнє повідомлення")}</span>
     </Body>
     {media.length > 0 && <Body className="node-media" aria-label={selection ? undefined : t("Вкладення · ") + block.title} {...bodyControl}>
-      {media.slice(0, 3).map((asset, index) => <AttachmentPreview key={(asset.id || asset.thumbnail || asset.name) + ':' + index} asset={asset} />)}
+      {media.slice(0, 3).map((asset, index) => <AttachmentPreview key={(asset.id || asset.thumbnail || asset.name) + ':' + index} asset={asset} defer />)}
       {media.length > 3 && <small>+{media.length - 3}</small>}
     </Body>}
     {links.length > 0 && <ul className="node-links">
@@ -99,7 +100,7 @@ export default function FlowCanvas({
   const [moving, setMoving] = useState(null);
   const [activeLink, setActiveLink] = useState(null);
   const [announcement, announce] = useState('');
-  const [routing, setRouting] = useState(null);
+  const [routed, setRouted] = useState(null);
   const viewport = useRef(null);
   const controls = useRef(null);
   const inspector = useRef(null);
@@ -122,8 +123,10 @@ export default function FlowCanvas({
   const positions = useMemo(() => new Map(visible.map(block => [block.id, moving?.id === block.id ? { ...block, ...moving } : block])),
     [visible, moving]);
   const { links, incoming } = useMemo(() => flowConnections(positions), [positions]);
-  const routes = useMemo(() => routeFlowLinks(routing, positions, links), [routing, positions, links]);
-  const paths = useMemo(() => flowPaths(routes), [routes]);
+  const routes = useMemo(() => routed?.positions === positions ? routed.routes : routeFlowLinks(null, positions, links),
+    [routed, positions, links]);
+  const paths = useMemo(() => routed?.positions === positions ? routed.paths : flowPaths(routes, { crossings: false }),
+    [routed, positions, routes]);
   const bounds = useMemo(() => {
     const area = flowBounds(positions.values());
     for (const route of routes) {
@@ -140,12 +143,20 @@ export default function FlowCanvas({
   const height = Math.max(550, bounds.bottom + 32);
 
   useEffect(() => {
-    let active = true;
-    loadFlowRouter().then(library => {
-      if (active) setRouting(library);
-    }).catch(error => console.warn('Unable to initialize flow routing', error));
-    return () => { active = false; };
-  }, []);
+    if (moving || mode === 'list' || !links.length) return;
+    let cancel, active = true;
+    const done = result => { if (active) setRouted({ positions, ...result }); };
+    const timer = setTimeout(() => {
+      cancel = requestFlowWork('routes', [...positions.values()], done, () => {
+        void loadFlowRouter().then(library => {
+          if (!active) return;
+          const routes = routeFlowLinks(library, positions, links);
+          done({ routes, paths: flowPaths(routes) });
+        }).catch(error => console.warn('Unable to initialize flow routing', error));
+      });
+    }, 120);
+    return () => { active = false; clearTimeout(timer); cancel?.(); };
+  }, [positions, links, mode, moving]);
 
   useEffect(() => {
     if (selecting) setHand(false);
@@ -175,7 +186,9 @@ export default function FlowCanvas({
     const newError = publicationError && publicationError !== lastView.current.publicationError;
     lastView.current = { mode, layoutVersion, publicationError };
     if (newError && mode === 'list') setMode('canvas');
-    if ((changed || newError) && mode !== 'list') focusNode(byId.get(selected), Math.max(.9, scaleRef.current));
+    if ((changed || newError) && mode !== 'list') {
+      focusNode(byId.get(selected) ?? byId.get(initial.current?.id), Math.max(.9, scaleRef.current));
+    }
   }, [byId, selected, mode, layoutVersion, publicationError, focusNode]);
   const previous = useRef(blocks);
   useLayoutEffect(() => {

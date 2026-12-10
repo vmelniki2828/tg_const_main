@@ -129,12 +129,12 @@ function separateTracks(routes, positions) {
   });
 }
 
-export function flowPaths(routes) {
-  const verticals = routes.flatMap((route, index) => route.slice(1).flatMap((end, i) => {
+export function flowPaths(routes, { crossings = true } = {}) {
+  const verticals = crossings ? routes.flatMap((route, index) => route.slice(1).flatMap((end, i) => {
     const start = route[i];
     if (start.x !== end.x || start.y === end.y) return [];
     return [{ index, x: start.x, top: Math.min(start.y, end.y), bottom: Math.max(start.y, end.y) }];
-  }));
+  })) : [];
   return routes.map((route, index) => {
     if (!route.length) return '';
     const [first, ...points] = route;

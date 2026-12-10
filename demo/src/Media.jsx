@@ -8,6 +8,33 @@ import { productionStudio } from './workspace-mode';
 import { studioApi } from './studio-api';
 
 const displayName = asset => asset.unavailable ? decodeAttachmentName(asset.name) : asset.name;
+const hasRemotePreview = asset => productionStudio && !asset.unavailable && asset.filename && asset.url?.startsWith('/uploads/');
+const visiblePreviews = new WeakMap();
+let previewObserver;
+
+function usePreviewVisibility(defer) {
+  const ref = useRef(null);
+  const [seen, setSeen] = useState(!defer);
+  useEffect(() => {
+    if (seen) return;
+    if (typeof IntersectionObserver !== 'function') { setSeen(true); return; }
+    previewObserver ??= new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        visiblePreviews.get(entry.target)?.();
+        previewObserver.unobserve(entry.target);
+      }
+    });
+    const element = ref.current;
+    visiblePreviews.set(element, () => setSeen(true));
+    previewObserver.observe(element);
+    return () => {
+      visiblePreviews.delete(element);
+      previewObserver.unobserve(element);
+    };
+  }, [seen]);
+  return { ref, seen };
+}
 
 function useUrl(asset) {
   const [url, setUrl] = useState('');
@@ -26,8 +53,10 @@ function useUrl(asset) {
 }
 
 export function Attachment({ asset, compact = false }) {
-  const url = useUrl(asset);
+  const remote = compact && hasRemotePreview(asset);
+  const url = useUrl(remote ? null : asset);
   const kind = asset.kind || assetKind(asset.type || '', asset.name) || 'image';
+  if (remote) return <AttachmentPreview asset={asset} />;
   if (asset.unavailable) return compact && asset.thumbnail ? <AttachmentPreview asset={asset} /> :
     compact ? <File size={18} aria-hidden="true" /> : <small>{t("Файл з архіву:")} {displayName(asset)}</small>;
   if (url === null) return <small>{t("Файл недоступний:")} {asset.name}</small>;
@@ -41,15 +70,19 @@ export function Attachment({ asset, compact = false }) {
 const previewIcons = { image: Image, video: Film, audio: Music2, file: File };
 const previewLabels = { image: 'Фото', video: 'Відео', audio: 'Аудіо', file: 'Файл' };
 
-export function AttachmentPreview({ asset }) {
-  const url = useUrl(asset.thumbnail ? null : asset);
-  const source = asset.thumbnail || url;
+export function AttachmentPreview({ asset, defer = false }) {
+  const { ref, seen } = usePreviewVisibility(defer);
   const [failed, setFailed] = useState('');
   const kind = asset.kind || assetKind(asset.type || '', asset.name) || 'file';
+  const remote = hasRemotePreview(asset);
+  const thumbnail = remote && ['image', 'video'].includes(kind)
+    ? '/api/studio/media/preview/' + encodeURIComponent(asset.filename) : asset.thumbnail;
+  const url = useUrl(seen && !remote && !thumbnail ? asset : null);
+  const source = seen && (thumbnail || url);
   const name = displayName(asset);
   const Icon = previewIcons[kind] || File;
-  return <span className="attachment-preview" title={name}>
-    {kind === 'image' && source && source !== failed ?
+  return <span className="attachment-preview" ref={ref} title={name}>
+    {(kind === 'image' || thumbnail) && source && source !== failed ?
       <img src={source} alt={name} loading="lazy" decoding="async" width={62} height={42} onError={() => setFailed(source)} /> :
       kind === 'video' && source && source !== failed ?
         <video src={source} aria-label={name} loading="lazy" preload="metadata" muted playsInline

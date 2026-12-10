@@ -18,6 +18,7 @@ const { createStudioResults } = require('../studioResults');
 const { createAdminReportRouter } = require('../adminReportRoutes');
 const { createOverviewReports } = require('../overviewReports');
 const { createAdminVoucherRouter } = require('../adminVoucherRoutes');
+const { createStudioPreviews } = require('../studioPreviews');
 
 const origin = 'http://localhost:3000';
 const password = 'studio-local-test-password';
@@ -25,6 +26,7 @@ const fakeToken = 'local-only-studio-token';
 const botPath = '/api/studio/bots/bot';
 const filename = 'media-10000-1.png';
 const restarts = [];
+let previewsRendered = 0;
 let mongo, server, uploadsDir, base;
 
 function scenario() {
@@ -52,6 +54,10 @@ before(async () => {
   createAdminAuth({ AdminAccount, store: new session.MemoryStore(), secret: 'studio-test-only-session-secret-long-enough',
     allowedOrigins: [origin], secureCookies: false }).install(app);
   app.use(express.json());
+  app.get('/api/studio/media/preview/:file', createStudioPreviews(uploadsDir, async () => {
+    previewsRendered++;
+    return Buffer.from('fixture preview');
+  }));
   app.use('/api/studio/reports', createAdminReportRouter(models));
   app.use('/api/studio/vouchers', createAdminVoucherRouter(models));
   app.get('/api/studio/bots/:id/results/:blockId', createStudioResults({ Bot, User, QuizStats, TriviaStats, PromoCode }));
@@ -213,6 +219,27 @@ test('overview presets match live totals and reuse the saved snapshot across req
     await Promise.all([DailyUserActivity.deleteMany({}), PromoCode.deleteMany({})]);
     await mongoose.connection.db.collection('admin_overview_cache').deleteMany({});
   }
+});
+
+test('Studio previews require an admin session and regenerate only when the source changes', async () => {
+  const url = '/api/studio/media/preview/' + filename;
+  assert.equal((await fetch(base + url)).status, 401);
+  const auth = await login();
+  const get = path => fetch(base + path, { headers: { Cookie: auth.cookie } });
+  for (const response of await Promise.all([get(url), get(url)])) {
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), 'image/webp');
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(await response.text(), 'fixture preview');
+  }
+  assert.equal(previewsRendered, 1);
+  const source = path.join(uploadsDir, filename);
+  await fs.appendFile(source, 'b');
+  try {
+    assert.equal((await get(url)).status, 200);
+    assert.equal(previewsRendered, 2);
+    assert.equal((await get('/api/studio/media/preview/missing.png')).status, 404);
+  } finally { await fs.writeFile(source, 'a'); }
 });
 
 test('Studio uses the actual admin session and CSRF middleware without exposing the token', async () => {
