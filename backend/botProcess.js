@@ -2,7 +2,7 @@ const { Telegraf } = require('telegraf');
 const path = require('node:path');
 const {
   callbackMatches, createStudioRuntime, escapeTelegramHtml,
-  formatLegacyMessage: formatMessageWithMarkdownLinksToHtml, sendTelegramMessage,
+  formatLegacyMessage: formatMessageWithMarkdownLinksToHtml, isSystemLabel, russianOutcome, sendTelegramMessage, systemLabels,
 } = require('./telegramScenario');
 const { Bot, User, QuizStats, TriviaStats, Loyalty, LoyaltyConfig, LoyaltyPromoCode } = require('./models');
 const { claimQuizPromoCode } = require('./quizPromoCodes');
@@ -773,8 +773,6 @@ function setupBotHandlers(bot, blocks, connections, studio) {
   const studioInProgress = new Set();
   const studioResults = new Map();
   const activeReplyKeyboards = new Set();
-  const backLabel = '⬅️ Назад';
-  const loyaltyLabel = '🎁 СИСТЕМА ЛОЯЛЬНОСТІ';
 
   function studioFiles(assets) {
     return (assets || []).map(asset => ({ filename: asset.filename, mimetype: asset.type }));
@@ -805,16 +803,16 @@ function setupBotHandlers(bot, blocks, connections, studio) {
     const userId = ctx.from.id;
     const block = studio.block(id);
     if (!block) {
-      await ctx.reply('Цей блок недоступний. Спробуйте /start.');
+      await ctx.reply('Этот блок недоступен. Попробуйте /start.');
       return;
     }
     if (block.type === 'quiz' && (completedQuizzes.has(`${userId}_${id}`) ||
       await QuizStats.exists({ botId, userId, blockId: id }))) {
-      await ctx.reply('Ви вже пройшли цей квіз.');
+      await ctx.reply('Вы уже прошли этот квиз.');
       return;
     }
     if (block.type === 'trivia' && await TriviaStats.exists({ botId, userId, blockId: id, success: true })) {
-      await ctx.reply('Ви вже пройшли цю вікторину.');
+      await ctx.reply('Вы уже прошли эту викторину.');
       return;
     }
     const from = userCurrentBlock.get(userId);
@@ -858,23 +856,23 @@ function setupBotHandlers(bot, blocks, connections, studio) {
       block.questions[quiz.currentQuestionIndex]?.options.includes(messageText);
     if (isQuestionAnswer) return false;
 
-    if (input?.type === 'back' || !input && messageText === backLabel && id !== 'start') {
+    if (input?.type === 'back' || !input && isSystemLabel('back', messageText) && id !== 'start') {
       const history = userNavigationHistory.get(userId);
       await enterStudioBlock(ctx, history?.pop() || 'start');
       return true;
     }
-    if (input?.type === 'loyalty' || !input && messageText === loyaltyLabel && id === 'start') {
+    if (input?.type === 'loyalty' || !input && isSystemLabel('loyalty', messageText) && id === 'start') {
       await sendStudioBlock(ctx, 'start', { loyaltyInfo: await getLoyaltyInfo(userId) });
       return true;
     }
-    if (result?.id === id && block.returnToStart && (input?.type === 'start' || !input && messageText === 'На старт')) {
+    if (result?.id === id && block.returnToStart && (input?.type === 'start' || !input && isSystemLabel('start', messageText))) {
       userNavigationHistory.delete(userId);
       await enterStudioBlock(ctx, 'start');
       return true;
     }
     const continuation = result?.id === id && result.succeeded && block.successTarget &&
-      (input?.type === 'continue' || !input && messageText === 'Продовжити');
-    const button = continuation ? { id: block.type + '_success', label: 'Продовжити', target: block.successTarget }
+      (input?.type === 'continue' || !input && isSystemLabel('continue', messageText));
+    const button = continuation ? { id: block.type + '_success', label: systemLabels.continue, target: block.successTarget }
       : block.buttons.find(button => (button.action || (button.target === 'url' ? 'url' : 'transition')) === 'transition' &&
         (input ? input.type === 'transition' && String(button.id) === input.buttonId : button.label === messageText &&
           (button.placement ?? block.keyboardMode) !== 'inline'));
@@ -1205,7 +1203,7 @@ function setupBotHandlers(bot, blocks, connections, studio) {
       
       if (studio && await handleStudioControl(ctx, currentBlockId, messageText, input)) return;
       if (studioResults.get(userId)?.id === currentBlockId) {
-        await ctx.reply('Оберіть дію на клавіатурі або надішліть /start.');
+        await ctx.reply('Выберите действие на клавиатуре или отправьте /start.');
         return;
       }
 
@@ -1303,10 +1301,10 @@ function setupBotHandlers(bot, blocks, connections, studio) {
         }
         
         if (isCorrect) {
-          const successText = currentBlock.successMessage || 'Поздравляем! Верно!';
           const studioBlock = studio?.block(currentBlockId);
+          const successText = russianOutcome(studioBlock?.success || currentBlock.successMessage || 'Поздравляем! Верно!');
           let fullHtml = studioBlock
-            ? studio.format(studioBlock.success || successText, studioBlock.successFormatted)
+            ? studio.format(successText, studioBlock.successFormatted)
             : formatMessageWithMarkdownLinksToHtml(successText);
           if (promoCode) {
             fullHtml += '\n\n🎁 Ваш ваучер: <code>' + escapeTelegramHtml(promoCode) + '</code>';
@@ -1324,10 +1322,10 @@ function setupBotHandlers(bot, blocks, connections, studio) {
             await sendMediaMessage(ctx, startBlock.message, startBlock.mediaFiles, keyboard, inlineKeyboard);
           }
         } else {
-          const failure = currentBlock.failureMessage || 'Попробуйте ещё раз.';
           const studioBlock = studio?.block(currentBlockId);
+          const failure = russianOutcome(studioBlock?.failure || currentBlock.failureMessage || 'Попробуйте ещё раз.');
           if (studioBlock) {
-            await sendStudioBlock(ctx, currentBlockId, { html: studio.format(studioBlock.failure || failure, studioBlock.failureFormatted) });
+            await sendStudioBlock(ctx, currentBlockId, { html: studio.format(failure, studioBlock.failureFormatted) });
           } else await ctx.reply(formatMessageWithMarkdownLinksToHtml(failure), { parse_mode: 'HTML' });
         }
         return;
@@ -1508,15 +1506,15 @@ function setupBotHandlers(bot, blocks, connections, studio) {
            let finalHtml;
            const studioQuiz = studio?.block(quizState.blockId);
            if (correctAnswers === totalQuestions) {
-             const successMessage = quizBlock.finalSuccessMessage || '🏆 Поздравляем! Вы успешно прошли квиз!';
-             finalHtml = (studioQuiz ? studio.format(studioQuiz.success || successMessage, studioQuiz.successFormatted)
+             const successMessage = russianOutcome(studioQuiz?.success || quizBlock.finalSuccessMessage || '🏆 Поздравляем! Вы успешно прошли квиз!');
+             finalHtml = (studioQuiz ? studio.format(successMessage, studioQuiz.successFormatted)
                : formatMessageWithMarkdownLinksToHtml(successMessage)) + escapeTelegramHtml(statsSuffix);
              if (promoCode) {
                finalHtml += '\n\n🎁 Ваш промокод: <code>' + escapeTelegramHtml(promoCode) + '</code>';
              }
            } else {
-             const failMsg = quizBlock.finalFailureMessage || '❌ Квест завершен. Попробуйте еще раз!';
-             finalHtml = (studioQuiz ? studio.format(studioQuiz.failure || failMsg, studioQuiz.failureFormatted)
+             const failMsg = russianOutcome(studioQuiz?.failure || quizBlock.finalFailureMessage || '❌ Квест завершен. Попробуйте еще раз!');
+             finalHtml = (studioQuiz ? studio.format(failMsg, studioQuiz.failureFormatted)
                : formatMessageWithMarkdownLinksToHtml(failMsg)) + escapeTelegramHtml(statsSuffix);
            }
 
@@ -1559,12 +1557,12 @@ function setupBotHandlers(bot, blocks, connections, studio) {
       }
       
       if (studio?.block(currentBlockId)) {
-        await ctx.reply('Оберіть кнопку або надішліть /start.');
+        await ctx.reply('Выберите кнопку или отправьте /start.');
         return;
       }
 
       // Обработка кнопки "СИСТЕМА ЛОЯЛЬНОСТИ"
-      if (messageText === '🎁 СИСТЕМА ЛОЯЛЬНОСТІ') {
+      if (isSystemLabel('loyalty', messageText)) {
         console.log(`🔍 DEBUG: Processing "СИСТЕМА ЛОЯЛЬНОСТИ" button`);
         
         try {

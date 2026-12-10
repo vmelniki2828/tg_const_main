@@ -4,6 +4,22 @@ const { basename, join } = require('node:path');
 
 const htmlMode = { parse_mode: 'HTML' };
 const formattingTags = { bold: 'b', italic: 'i', underline: 'u', strike: 's' };
+const systemLabels = {
+  back: '⬅️ Назад', loyalty: '🎁 СИСТЕМА ЛОЯЛЬНОСТИ', continue: 'Продолжить', start: 'На старт',
+};
+const previousLabels = { loyalty: '🎁 СИСТЕМА ЛОЯЛЬНОСТІ', continue: 'Продовжити' };
+const previousOutcomes = new Map([
+  ['Чудово! Завдання виконано.', 'Отлично! Задание выполнено.'],
+  ['Спробуй ще раз.', 'Попробуй ещё раз.'],
+]);
+
+function isSystemLabel(type, text) {
+  return text === systemLabels[type] || (Object.hasOwn(previousLabels, type) && text === previousLabels[type]);
+}
+
+function russianOutcome(value) {
+  return previousOutcomes.get(value) ?? value;
+}
 
 function escapeTelegramHtml(value) {
   return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -112,10 +128,10 @@ function createStudioRuntime(studio, keyboardRules, messageParts) {
       else reply.push({ ...text, ...(action === 'web_app' && { web_app: { url: buttonUrl(button) } }) });
     }
 
-    if (back) system('⬅️ Назад', 'back');
-    if (loyalty) system('🎁 СИСТЕМА ЛОЯЛЬНОСТИ', 'loyalty');
-    if (onComplete && succeeded && block.successTarget) system('Продовжити', 'continue');
-    if (onComplete && block.returnToStart) system('На старт', 'start');
+    if (back) system(systemLabels.back, 'back');
+    if (loyalty) system(systemLabels.loyalty, 'loyalty');
+    if (onComplete && succeeded && block.successTarget) system(systemLabels.continue, 'continue');
+    if (onComplete && block.returnToStart) system(systemLabels.start, 'start');
     return {
       keyboard: rowsOf(reply, keyboardColumns(block, 'reply')),
       inlineKeyboard: rowsOf(inline, keyboardColumns(block, 'inline')),
@@ -181,7 +197,7 @@ async function sendTelegramMessage(ctx, html, files, {
   const { reply, inline, force } = telegramMarkup(keyboard, inlineKeyboard, replyOptions, removeReply);
   const primary = inline || force || reply;
   async function replyText(text, markup) {
-    const fallback = markup?.force_reply ? 'Напишіть відповідь' : markup?.keyboard || markup?.remove_keyboard ? 'Клавіатура' : 'Оберіть дію';
+    const fallback = markup?.force_reply ? 'Напишите ответ' : markup?.keyboard || markup?.remove_keyboard ? 'Клавиатура' : 'Выберите действие';
     const parts = splitTelegramHtml(text.trim() ? text : fallback);
     for (const [index, part] of parts.entries()) {
       const attach = markup && index === parts.length - 1 ? { reply_markup: markup } : {};
@@ -243,5 +259,6 @@ function splitTelegramHtml(html) {
 }
 
 module.exports = {
-  callbackMatches, createStudioRuntime, escapeTelegramHtml, formatLegacyMessage, formatStudioMessage, sendTelegramMessage, telegramMarkup,
+  callbackMatches, createStudioRuntime, escapeTelegramHtml, formatLegacyMessage, formatStudioMessage,
+  isSystemLabel, russianOutcome, sendTelegramMessage, systemLabels, telegramMarkup,
 };

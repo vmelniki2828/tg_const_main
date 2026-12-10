@@ -7,7 +7,7 @@ const { dirname, join } = require('node:path');
 const { test } = require('node:test');
 const vm = require('node:vm');
 const {
-  callbackMatches, createStudioRuntime, formatLegacyMessage, formatStudioMessage, sendTelegramMessage,
+  callbackMatches, createStudioRuntime, formatLegacyMessage, formatStudioMessage, isSystemLabel, russianOutcome, sendTelegramMessage,
 } = require('../telegramScenario');
 
 const dependencies = Promise.all([
@@ -94,6 +94,7 @@ test('sends Reply and Inline in separate Telegram objects and preserves preferen
   assert.deepEqual(calls[0][2].reply_markup, { keyboard: [[{ text: 'Звичайна' }]],
     resize_keyboard: false, one_time_keyboard: true, input_field_placeholder: 'Напишіть' });
   assert.equal(calls[1][1], '<b>Вітаю</b>');
+  assert.equal(calls[0][1], 'Клавиатура');
   assert.deepEqual(calls[1][2].reply_markup, { inline_keyboard: [[{ text: 'Сайт', url: 'https://example.test/' }]] });
   assert.deepEqual(calls[2][2].reply_markup, { force_reply: true, input_field_placeholder: 'Напишіть' });
 });
@@ -177,7 +178,7 @@ test('a published Studio scenario handles a Telegram quiz and its completion cal
   };
   const quiz = { ...base, id: 'quiz-1', title: 'Квіз', type: 'quiz',
     questions: [{ text: '**Перше питання**', formatted: true, options: ['Так', 'Ні'], correct: 0, assets: [] }],
-    success: '++Зараховано++', successFormatted: true, successTarget: 'done', systemKeyboardMode: 'inline',
+    success: 'Чудово! Завдання виконано.', successTarget: 'done', systemKeyboardMode: 'inline',
   };
   const done = { ...base, id: 'done', title: 'Фініш', type: 'message', text: 'Дякую' };
   const { toEditorState } = require('../studioScenario');
@@ -205,12 +206,22 @@ test('a published Studio scenario handles a Telegram quiz and its completion cal
 
   ctx.callbackQuery = { data: answer };
   await updates.get('callback_query')(ctx);
-  assert.match(calls.at(-1)[1], /<u>Зараховано<\/u>[\s\S]*<code>TEST-CODE<\/code>/);
+  assert.match(calls.at(-1)[1], /^Отлично! Задание выполнено\.[\s\S]*<code>TEST-CODE<\/code>/);
   assert.equal(stats.length, 1);
   assert.equal(stats[0].query.blockId, quiz.id);
   assert.equal(stats[0].result.correctAnswers, 1);
-  const next = calls.at(-1)[2].reply_markup.inline_keyboard.flat().find(button => button.text === 'Продовжити');
+  const next = calls.at(-1)[2].reply_markup.inline_keyboard.flat().find(button => button.text === 'Продолжить');
   ctx.callbackQuery = { data: next.callback_data };
   await updates.get('callback_query')(ctx);
   assert.equal(calls.at(-1)[1], 'Дякую');
+});
+
+test('old Studio defaults and keyboard actions work with the Russian Telegram messages', () => {
+  assert.equal(russianOutcome('Чудово! Завдання виконано.'), 'Отлично! Задание выполнено.');
+  assert.equal(russianOutcome('Спробуй ще раз.'), 'Попробуй ещё раз.');
+  assert.equal(russianOutcome('Мій текст для квізу'), 'Мій текст для квізу');
+  assert.equal(isSystemLabel('continue', 'Продовжити'), true);
+  assert.equal(isSystemLabel('continue', 'Продолжить'), true);
+  assert.equal(isSystemLabel('loyalty', '🎁 СИСТЕМА ЛОЯЛЬНОСТІ'), true);
+  assert.equal(isSystemLabel('loyalty', '🎁 СИСТЕМА ЛОЯЛЬНОСТИ'), true);
 });
