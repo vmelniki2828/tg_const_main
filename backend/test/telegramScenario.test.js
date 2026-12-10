@@ -9,6 +9,7 @@ const vm = require('node:vm');
 const {
   callbackMatches, createStudioRuntime, formatLegacyMessage, formatStudioMessage, isSystemLabel, sendTelegramMessage, telegramResultMessage,
 } = require('../telegramScenario');
+const { formatLoyaltyMessage, loyaltyNavigation } = require('../telegramLoyalty');
 
 const dependencies = Promise.all([
   import('../../demo/src/telegram-keyboard.js'),
@@ -97,6 +98,38 @@ test('sends Reply and Inline in separate Telegram objects and preserves preferen
   assert.equal(calls[0][1], 'Клавиатура');
   assert.deepEqual(calls[1][2].reply_markup, { inline_keyboard: [[{ text: 'Сайт', url: 'https://example.test/' }]] });
   assert.deepEqual(calls[2][2].reply_markup, { force_reply: true, input_field_placeholder: 'Напишіть' });
+});
+
+test('loyalty message separates the status and rewards and escapes voucher codes', () => {
+  const periods = [
+    { id: '1d', name: 'Старт & бонус', duration: { amount: 1, unit: 'day' }, threshold: 1440 * 60000,
+      enabled: true, message: '"\nНаграда <тут>\n[Условия](https://example.test/)\n"' },
+    { id: '7d', duration: { amount: 7, unit: 'day' }, threshold: 7 * 1440 * 60000, enabled: true },
+  ];
+  const message = formatLoyaltyMessage({
+    elapsed: 1441 * 60000, isSubscribed: true, periods,
+    vouchers: [{ period: '1d', code: 'A<&>', activatedAt: '2026-12-10T12:00:00.000Z' }],
+  });
+  assert.match(message, /<b>🎁 Система лояльности<\/b>\n\n📅 Вы с нами: <b>1 день, 1 минута<\/b>\nСтатус: 🟢 Подписан/);
+  assert.match(message, /Следующий бонус · 7 дней<\/b>\nОсталось: 5 дней, 23 часа, 59 минут/);
+  assert.match(message, /<b>Старт &amp; бонус<\/b> · 10\.12\.2026\nНаграда &lt;тут&gt;\n<a href="https:\/\/example\.test\/">Условия<\/a>\n🎫 Промокод: <code>A&lt;&amp;&gt;<\/code>/);
+  assert.doesNotMatch(message, /^"$/m);
+});
+
+test('loyalty sends one message and reuses the existing Reply keyboard when available', async () => {
+  const navigation = {
+    keyboard: [[{ text: 'Бонусы' }]], inlineKeyboard: [[{ text: 'Сайт', url: 'https://example.test/' }]],
+    replyOptions: { force_reply: true },
+  };
+  for (const keepReply of [false, true]) {
+    const { ctx, calls } = telegramRecorder();
+    await sendTelegramMessage(ctx, '<b>Система лояльности</b>', [], loyaltyNavigation(navigation, keepReply));
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][1], '<b>Система лояльности</b>');
+    assert.deepEqual(calls[0][2].reply_markup, keepReply
+      ? { inline_keyboard: navigation.inlineKeyboard }
+      : { keyboard: navigation.keyboard, resize_keyboard: true });
+  }
 });
 
 test('splits long formatted text without breaking an entity or attaching the keyboard twice', async () => {

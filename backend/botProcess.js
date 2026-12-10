@@ -4,6 +4,7 @@ const {
   callbackMatches, createStudioRuntime, escapeTelegramHtml,
   formatLegacyMessage: formatMessageWithMarkdownLinksToHtml, isSystemLabel, sendTelegramMessage, systemLabels, telegramResultMessage,
 } = require('./telegramScenario');
+const { formatLoyaltyMessage, loyaltyNavigation } = require('./telegramLoyalty');
 const { Bot, User, QuizStats, TriviaStats, Loyalty, LoyaltyConfig, LoyaltyPromoCode } = require('./models');
 const { claimQuizPromoCode } = require('./quizPromoCodes');
 const {
@@ -81,6 +82,11 @@ async function sendMediaMessage(ctx, message, mediaFiles, keyboard = [], inlineK
     console.error('Telegram message delivery failed:', error.message);
     return false;
   }
+}
+
+function sendLegacyLoyaltyInfo(ctx, html, navigation) {
+  const { keyboard, inlineKeyboard, replyOptions } = loyaltyNavigation(navigation);
+  return sendMediaMessage(ctx, '', [], keyboard, inlineKeyboard, { html, replyOptions });
 }
 
 // Универсальная функция для сохранения пользователя в MongoDB
@@ -675,12 +681,9 @@ function setupBotHandlers(bot, blocks, connections, studio) {
             const notSubscribedMessage = loyaltyConfig.channelSettings.notSubscribedMessage || 
               'Для участия в программе лояльности необходимо подписаться на наш канал!';
             
-            let message = '🔒 ДОСТУП ОГРАНИЧЕН\n\n';
-            message += `${notSubscribedMessage}\n\n`;
-            message += `📢 Канал: ${channelTitle}\n\n`;
-            message += '💡 Подпишитесь на канал и попробуйте снова!';
-            
-            return message;
+            return '<b>🔒 Доступ ограничен</b>\n\n' + formatMessageWithMarkdownLinksToHtml(notSubscribedMessage) +
+              '\n\n📢 Канал: ' + formatMessageWithMarkdownLinksToHtml(channelTitle) +
+              '\n\n💡 Подпишитесь на канал и попробуйте снова!';
           } else {
             console.log(`✅ Пользователь ${userId} подписан на канал ${channelId} - доступ разрешен`);
           }
@@ -706,52 +709,10 @@ function setupBotHandlers(bot, blocks, connections, studio) {
         if (error.code !== 11000) throw error;
       }
 
-      const elapsed = getEffectiveSubscriptionTime(user);
-      const currentMinutes = Math.floor(elapsed / 60_000);
-      const totalDays = Math.floor(currentMinutes / 1440);
-      const hours = Math.floor((currentMinutes % 1440) / 60);
-      const minutes = currentMinutes % 60;
-      const status = user.isSubscribed ? '🟢 Подписан' : '🔴 Отписан (время на паузе)';
-      const message = [
-        '🎁 СИСТЕМА ЛОЯЛЬНОСТИ',
-        `📅 Вы с нами: ${totalDays} дней, ${hours} часов, ${minutes} минут`,
-        `Статус: ${status}`
-      ];
-
       const vouchers = await LoyaltyPromoCode.find({ botId, activatedBy: userId, activated: true })
         .sort({ activatedAt: -1, _id: -1 }).lean();
-      const periods = loyaltyPeriods(loyaltyConfig);
-      const awarded = new Set(vouchers.map(voucher => voucher.period));
-      const enabled = periods.filter(period => period.enabled);
-      const next = enabled.find(period => !awarded.has(period.id));
-      const periodLabel = period => period.name || new Intl.NumberFormat('ru-RU', {
-        style: 'unit', unit: period.duration.unit, unitDisplay: 'long'
-      }).format(period.duration.amount);
-
-      if (!enabled.length) {
-        message.push('❌ Программа лояльности не настроена');
-      } else if (!next) {
-        message.push('🎉 Поздравляем! Вы получили все доступные награды!');
-      } else {
-        const remaining = Math.ceil((next.threshold - elapsed) / 60_000);
-        message.push(remaining > 0
-          ? `⏳ До следующего бонуса: ${periodLabel(next)}\n📅 Осталось: ${Math.floor(remaining / 1440)} дней, ${Math.floor((remaining % 1440) / 60)} часов, ${remaining % 60} минут`
-          : `🎁 Следующий бонус: ${periodLabel(next)} — доступен сейчас!`);
-      }
-
-      const byId = new Map(periods.map(period => [period.id, period]));
-      if (vouchers.length) {
-        const issued = vouchers.map((voucher, index) => {
-          const period = byId.get(voucher.period);
-          const date = voucher.activatedAt ? new Date(voucher.activatedAt).toLocaleDateString('ru-RU') : '';
-          return [`${index + 1}. ${period ? periodLabel(period) : voucher.period}`, period?.message,
-            `🎫 Промокод: ${voucher.code}`, date && `📅 Получен: ${date}`].filter(Boolean).join('\n');
-        });
-        message.push(['🎫 ВАШИ ПОЛУЧЕННЫЕ ПРОМОКОДЫ', ...issued].join('\n\n'));
-      } else {
-        message.push('📭 Пока у вас нет полученных промокодов');
-      }
-      return message.join('\n\n');
+      return formatLoyaltyMessage({ elapsed: getEffectiveSubscriptionTime(user),
+        isSubscribed: user.isSubscribed, periods: loyaltyPeriods(loyaltyConfig), vouchers });
     } catch (error) {
       console.error('❌ Ошибка при получении информации о лояльности:', error);
       return '❌ Ошибка при получении информации о лояльности';
@@ -783,16 +744,18 @@ function setupBotHandlers(bot, blocks, connections, studio) {
     const userId = ctx.from.id;
     const question = block.questions?.[questionIndex];
     const hasLoyalty = id === 'start' && !!await LoyaltyConfig.exists({ botId, isEnabled: true });
-    const { keyboard, inlineKeyboard, replyOptions } = studio.keyboard(block, {
+    const navigation = studio.keyboard(block, {
       back: id !== 'start' && (block.type !== 'quiz' || onComplete || userNavigationHistory.get(userId)?.length),
       loyalty: hasLoyalty, questionIndex, onComplete, succeeded,
     });
     const chatId = ctx.chat?.id ?? userId;
-    const messageHtml = html ?? (loyaltyInfo ? formatMessageWithMarkdownLinksToHtml(loyaltyInfo)
-      : studio.format(question ? question.text : block.text, question ? question.formatted : block.textFormatted));
+    const keepReply = Boolean(loyaltyInfo && activeReplyKeyboards.has(chatId));
+    const { keyboard, inlineKeyboard, replyOptions } = loyaltyInfo ? loyaltyNavigation(navigation, keepReply) : navigation;
+    const messageHtml = html ?? loyaltyInfo ??
+      studio.format(question ? question.text : block.text, question ? question.formatted : block.textFormatted);
     const delivered = await sendMediaMessage(ctx, '', html || loyaltyInfo ? [] : studioFiles(question?.assets ?? block.assets),
-      keyboard, inlineKeyboard, { html: messageHtml, replyOptions, removeReply: !keyboard.length && activeReplyKeyboards.has(chatId) });
-    if (delivered) {
+      keyboard, inlineKeyboard, { html: messageHtml, replyOptions, removeReply: !loyaltyInfo && !keyboard.length && activeReplyKeyboards.has(chatId) });
+    if (delivered && !keepReply) {
       activeReplyKeyboards.delete(chatId);
       if (keyboard.length) activeReplyKeyboards.add(chatId);
       if (activeReplyKeyboards.size > 10000) activeReplyKeyboards.delete(activeReplyKeyboards.values().next().value);
@@ -964,11 +927,9 @@ function setupBotHandlers(bot, blocks, connections, studio) {
       if (studio?.block('start')) {
         await sendStudioBlock(ctx, 'start', { loyaltyInfo });
       } else if (startBlock) {
-        const { keyboard, inlineKeyboard } = await createKeyboardWithLoyalty(startBlock.buttons || [], userId, 'start');
-        await sendMediaMessage(ctx, loyaltyInfo, [], keyboard, inlineKeyboard);
+        await sendLegacyLoyaltyInfo(ctx, loyaltyInfo, await createKeyboardWithLoyalty(startBlock.buttons || [], userId, 'start'));
       } else {
-        // Если стартовый блок не найден, отправляем только информацию о лояльности
-        await ctx.reply(loyaltyInfo);
+        await sendLegacyLoyaltyInfo(ctx, loyaltyInfo);
       }
       userCurrentBlock.set(userId, 'start');
       userNavigationHistory.delete(userId);
@@ -1335,10 +1296,9 @@ function setupBotHandlers(bot, blocks, connections, studio) {
       if (currentBlockId === 'start' && !studio?.block(currentBlockId)) {
         
         // Обработка кнопки "СИСТЕМА ЛОЯЛЬНОСТИ"
-        if (messageText === '🎁 СИСТЕМА ЛОЯЛЬНОСТИ') {
+        if (isSystemLabel('loyalty', messageText)) {
           const loyaltyInfo = await getLoyaltyInfo(userId);
-          const { keyboard, inlineKeyboard } = await createKeyboardWithLoyalty(currentBlock.buttons, userId, currentBlockId);
-          await sendMediaMessage(ctx, loyaltyInfo, [], keyboard, inlineKeyboard);
+          await sendLegacyLoyaltyInfo(ctx, loyaltyInfo, await createKeyboardWithLoyalty(currentBlock.buttons, userId, currentBlockId));
           return;
         }
         
@@ -1567,21 +1527,17 @@ function setupBotHandlers(bot, blocks, connections, studio) {
         
         try {
           const loyaltyInfo = await getLoyaltyInfo(userId);
-          await sendMediaMessage(ctx, loyaltyInfo, []);
-          
-          // Возвращаемся к главному блоку
-                const startBlock = dialogMap.get('start');
-                if (startBlock) {
-            const { keyboard, inlineKeyboard } = await createKeyboardWithLoyalty(startBlock.buttons, userId, 'start');
-                  await sendMediaMessage(ctx, startBlock.message, startBlock.mediaFiles, keyboard, inlineKeyboard);
-                }
+          const startBlock = dialogMap.get('start');
+          const navigation = startBlock && await createKeyboardWithLoyalty(startBlock.buttons, userId, 'start');
+          if (startBlock) userCurrentBlock.set(userId, 'start');
+          await sendLegacyLoyaltyInfo(ctx, loyaltyInfo, navigation);
           return;
-                } catch (error) {
+        } catch (error) {
           console.error('❌ Ошибка при обработке системы лояльности:', error);
           await ctx.reply('❌ Ошибка при получении информации о лояльности');
-                return;
-              }
-            }
+          return;
+        }
+      }
 
       // Обработка кнопки "Назад"
       if (messageText === '⬅️ Назад') {
