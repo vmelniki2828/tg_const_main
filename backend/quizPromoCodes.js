@@ -1,4 +1,5 @@
 const { PromoCode } = require('./models');
+const { availableQuizVoucher } = require('./quizVoucherStock');
 
 async function claimQuizPromoCode(botId, quizId, userId) {
   await PromoCode.init();
@@ -8,7 +9,7 @@ async function claimQuizPromoCode(botId, quizId, userId) {
 
   try {
     const claimed = await PromoCode.findOneAndUpdate(
-      { botId, quizId, activated: false },
+      { botId, quizId, ...availableQuizVoucher },
       { $set: { activated: true, activatedBy: userId, activatedAt: new Date(),
         allocationKey: JSON.stringify([botId, String(quizId), userId]) } },
       { new: true, sort: { _id: 1 }, projection: { code: 1 } }

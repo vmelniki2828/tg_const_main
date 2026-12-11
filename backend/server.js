@@ -21,6 +21,7 @@ const {
   UserNavigationPath,
   Giveaway
 } = require('./models');
+const { availableQuizVoucher, isProtectedQuizVoucher } = require('./quizVoucherStock');
 
 // Функция для вычисления эффективного времени подписки (копия из botProcess.js)
 const { safeError } = require('./loyaltyService');
@@ -645,13 +646,14 @@ app.get('/api/quiz-promocodes/:quizId', async (req, res) => {
       code: promo.code,
       user: promo.activatedBy ? promo.activatedBy.toString() : '',
       activated: promo.activated,
+      protected: isProtectedQuizVoucher(promo),
       activatedBy: promo.activatedBy || null,
       activatedAt: promo.activatedAt
     }));
     
     const totalPromoCodes = promoCodesList.length;
     const usedPromoCodes = promoCodesList.filter(promo => promo.activated).length;
-    const availablePromoCodes = totalPromoCodes - usedPromoCodes;
+    const availablePromoCodes = promoCodesList.filter(promo => !promo.activated && !promo.protected).length;
     
     console.log(`🎁 Статистика промокодов: всего ${totalPromoCodes}, использовано ${usedPromoCodes}, доступно ${availablePromoCodes}`);
     
@@ -769,7 +771,7 @@ app.post('/api/upload-promocodes', promoCodeUpload.single('promocodes'), async (
     let deleteResult;
     try {
       protectFromMassDelete('PromoCode.deleteMany', { botId, quizId });
-      deleteResult = await PromoCode.deleteMany({ botId, quizId, activated: { $ne: true } });
+      deleteResult = await PromoCode.deleteMany({ botId, quizId, ...availableQuizVoucher });
       console.log(`🎁 [UPLOAD_PROMOCODES] Удалено ${deleteResult.deletedCount} старых промокодов`);
     } catch (deleteError) {
       console.error('❌ [UPLOAD_PROMOCODES] Ошибка удаления старых промокодов:', deleteError);
@@ -798,7 +800,7 @@ app.post('/api/upload-promocodes', promoCodeUpload.single('promocodes'), async (
         
         if (existingPromo) {
           const updateResult = await PromoCode.updateOne(
-            { _id: existingPromo._id, activated: { $ne: true } },
+            { _id: existingPromo._id, ...availableQuizVoucher },
             { $set: promoCode }
           );
           if (!updateResult.matchedCount) {
@@ -1066,7 +1068,7 @@ app.delete('/api/quiz-promocodes/:quizId', async (req, res) => {
       throw new Error('botId и quizId обязательны для удаления промокодов');
     }
     protectFromMassDelete('PromoCode.deleteMany', { botId, quizId });
-    const result = await PromoCode.deleteMany({ botId, quizId, activated: { $ne: true } });
+    const result = await PromoCode.deleteMany({ botId, quizId, ...availableQuizVoucher });
     
     console.log(`🎁 Удалено ${result.deletedCount} промокодов`);
     
@@ -2477,7 +2479,7 @@ app.post('/api/export-quiz-stats', async (req, res) => {
           quiz.id,
           `"${(quiz.message || `Квиз ${quiz.id}`).replace(/"/g, '""')}"`,
           promo.code,
-          promo.activated ? 'Использован' : 'Доступен',
+          promo.activated ? 'Использован' : promo.protected ? 'С историей выдачи' : 'Доступен',
           promo.activatedBy || '',
           promo.activatedAt ? new Date(promo.activatedAt).toLocaleString('ru-RU') : ''
         ].join(','));

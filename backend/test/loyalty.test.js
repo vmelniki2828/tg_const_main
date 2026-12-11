@@ -35,6 +35,7 @@ beforeEach(async () => {
 
 test('concurrent quiz and trivia claims reuse one code per user and never share it with another', async () => {
   await PromoCode.create([
+    { botId: 'b', quizId: 'q', code: 'historical', activated: false, activatedBy: 71, activatedAt: new Date(now) },
     { botId: 'b', quizId: 'q', code: 'first' },
     { botId: 'b', quizId: 'q', code: 'second' },
     { botId: 'b', quizId: 'trivia', code: 'legacy', activated: true, activatedBy: 1 }
@@ -45,6 +46,7 @@ test('concurrent quiz and trivia claims reuse one code per user and never share 
   assert.deepEqual(competing.filter(Boolean), ['second']);
   assert.equal(await claimQuizPromoCode('b', 'trivia', 1), 'legacy');
   assert.equal(await PromoCode.countDocuments({ botId: 'b', quizId: 'q', activated: true }), 2);
+  assert.equal(await PromoCode.countDocuments({ code: 'historical', activated: false, activatedBy: 71 }), 1);
 });
 async function user(id = 1, values = {}) {
   return (await User.create({ botId: 'b', userId: id, isSubscribed: true,

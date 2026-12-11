@@ -1,3 +1,5 @@
+const { availableQuizVoucher } = require('./quizVoucherStock');
+
 const PAGE_SIZE = 30;
 const MAX_QUERY_MS = 5000;
 
@@ -28,7 +30,7 @@ function createStudioResults({ Bot, User, QuizStats, TriviaStats, PromoCode }) {
       const [attempts, successes, available, used, records] = await Promise.all([
         Stats.countDocuments(scope).maxTimeMS(MAX_QUERY_MS),
         Stats.countDocuments({ ...scope, ...(trivia ? { success: true } : { percentage: { $gte: 100 } }) }).maxTimeMS(MAX_QUERY_MS),
-        PromoCode.countDocuments({ ...stockScope, activated: false }).maxTimeMS(MAX_QUERY_MS),
+        PromoCode.countDocuments({ ...stockScope, ...availableQuizVoucher }).maxTimeMS(MAX_QUERY_MS),
         PromoCode.countDocuments({ ...stockScope, activated: true }).maxTimeMS(MAX_QUERY_MS),
         Stats.find(scope).select('userId completedAt percentage success userAnswer answers promoCode')
           .sort({ completedAt: -1, _id: -1 }).skip((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).maxTimeMS(MAX_QUERY_MS).lean(),

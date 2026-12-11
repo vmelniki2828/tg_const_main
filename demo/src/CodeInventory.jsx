@@ -77,10 +77,10 @@ function LiveCodeInventory({ bot, scope, kind, rewardPeriod, title, notify }) {
   }
   return <Inventory title={title} notify={notify} codes={data?.rows ?? []} available={data?.available} used={data?.used}
     add={add} remove={remove} remote={{ data, error, filters, changeFilter, reload }}
-    exportHref={voucherApi.exportHref(bot.id, type, scope)} />;
+    exportHref={voucherApi.exportHref(bot.id, type, scope)} showProtected={type !== 'loyalty'} />;
 }
 
-function Inventory({ title, notify, codes, available, used, add, remove, archive, remote, exportHref }) {
+function Inventory({ title, notify, codes, available, used, add, remove, archive, remote, exportHref, showProtected }) {
   const [text, setText] = useState('');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
@@ -90,6 +90,11 @@ function Inventory({ title, notify, codes, available, used, add, remove, archive
   const [receipt, setReceipt] = useState(null);
   const filtered = remote ? codes : codes.filter(code => code.code.toLowerCase().includes(query.toLowerCase()) &&
     (filter === 'all' || code.used === (filter === 'used')));
+  const protectedCount = remote?.data?.protected;
+  const stockDetail = available === undefined ? undefined : [
+    number(available) + t(' доступно · ') + number(used) + t(' видано'),
+    protectedCount > 0 && t('З історією видачі: {count}', { count: number(protectedCount) }),
+  ].filter(Boolean).join(' · ');
   async function mutate(operation) {
     if (pending) return;
     setPending(true);
@@ -105,7 +110,7 @@ function Inventory({ title, notify, codes, available, used, add, remove, archive
     if (result.added || result.moved) setText('');
   }
   return <section className="panel inventory">
-    <PanelHeader title={title || t("Ваучери")} detail={available === undefined ? undefined : number(available) + t(" доступно · ") + number(used) + t(" видано")}>
+    <PanelHeader title={title || t("Ваучери")} detail={stockDetail}>
       {exportHref ? <a className="button secondary" href={exportHref} download><Download size={17} aria-hidden="true" />Excel</a>
         : <Button icon={Download} disabled={!codes.length} onClick={() => downloadReport(notify, 'brandbot-vouchers', [t("Код"), t("Статус"), t("Учасник")],
           codes.map(code => [code.code, t(code.used ? "Видано" : "Доступний"), code.usedBy]))}>Excel</Button>}
@@ -136,13 +141,18 @@ function Inventory({ title, notify, codes, available, used, add, remove, archive
     </div>
     <div className={receipt ? 'panel-inset stack tight' : undefined}>
       <div role="status">{receipt && <>
-        {t('Додано {added} · Перенесено {moved} · Пропущено {skipped}', {
-          added: number(receipt.added), moved: number(receipt.moved), skipped: number(receipt.skipped),
-        })}
+        {receipt.availableHere === undefined
+          ? t('Додано {added} · Перенесено {moved} · Пропущено {skipped}', {
+            added: number(receipt.added), moved: number(receipt.moved), skipped: number(receipt.skipped),
+          })
+          : t('Додано {added} · Перенесено {moved} · Доступно тут з файлу: {count}', {
+            added: number(receipt.added), moved: number(receipt.moved), count: number(receipt.availableHere),
+          })}
         {receipt.issued > 0 && <> · {t('Уже видано: {count}', { count: number(receipt.issued) })}</>}
+        {receipt.protected > 0 && <> · {t('З історією видачі: {count}', { count: number(receipt.protected) })}</>}
+        {receipt.transferable > 0 && <> · {t('Невиданих кодів в інших запасах: {count}', { count: number(receipt.transferable) })}</>}
       </>}</div>
       {receipt?.transferable > 0 && <div className="row-actions">
-        <span>{t('Невиданих кодів в інших запасах: {count}', { count: number(receipt.transferable) })}</span>
         <Button disabled={pending} onClick={() => mutate(() => submit(receipt.codes, true))}>{t('Перенести сюди')}</Button>
       </div>}
     </div>
@@ -151,13 +161,19 @@ function Inventory({ title, notify, codes, available, used, add, remove, archive
         placeholder={t("Пошук за кодом")} value={remote ? remote.filters.search : query} onChange={e =>
           remote ? remote.changeFilter({ search: e.target.value }) : setQuery(e.target.value)} /></label>
       <select aria-label={t("Статус ваучера")} value={remote ? remote.filters.status : filter}
-        onChange={e => remote ? remote.changeFilter({ status: e.target.value }) : setFilter(e.target.value)}><option value="all">{t("Усі статуси")}</option><option value="available">{t("Доступні")}</option><option value="used">{t("Видані")}</option></select>
+        onChange={e => remote ? remote.changeFilter({ status: e.target.value }) : setFilter(e.target.value)}>
+        <option value="all">{t("Усі статуси")}</option>
+        <option value="available">{t("Доступні")}</option>
+        <option value="used">{t("Видані")}</option>
+        {showProtected && <option value="protected">{t('З історією видачі')}</option>}
+      </select>
     </div>}
     {remote?.error ? <div className="panel-inset" role="alert">{t(remote.error.message)} <Button onClick={remote.reload}>{t('Спробувати знову')}</Button></div>
       : remote && !remote.data ? <p className="panel-inset" role="status">{t('Завантажуємо…')}</p> :
     <DataTable label={t("Ваучери")} headings={[t("Код"), t("Статус"), t("Користувач")]} empty={!filtered.length}>
       {filtered.map(code => <tr key={code.id}><th scope="row"><code>{code.code}</code></th>
-        <td><Status value={code.used ? 'draft' : 'active'} label={code.used ? t("Видано") : t("Доступний")} /></td>
+        <td><Status value={code.used || code.protected ? 'draft' : 'active'}
+          label={t(code.protected ? 'З історією видачі' : code.used ? 'Видано' : 'Доступний')} /></td>
         <td>{code.user || code.usedBy || '—'}</td></tr>)}
     </DataTable>}
     {remote?.data && (remote.filters.page > 1 || remote.data.total > remote.data.pageSize) && <div className="panel-inset row-actions">
